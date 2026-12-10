@@ -54,12 +54,16 @@ bash build_system.sh system_R10_080.pdb R10_080
 ## 2. Check job on the GPU (about 10 minutes). Send me its output.
 
 The cluster uses Slurm. `slurm_openmm_gpu.sh` asks for one GPU on partition `iqtc10_g1819.q` with QOS
-`iqtc10_g1819_g21`, loads `module load anaconda/2025.06` and activates the conda env `openmmml` (the same setup as
-your earlier ethanol_ani job). Nothing to activate by hand. If the partition is full (`squeue -p iqtc10_g1819.q`),
+`iqtc10_g1819_g21`, loads `module load anaconda/2025.06` and activates the conda env `openmmml-mace` (a clone of your `openmmml`
+plus `mace-torch` 0.3.4, installed 2026-12-10 with `$CONDA_PREFIX/bin/python -m pip install mace-torch --only-binary=:all:`). Nothing to activate by hand. If the partition is full (`squeue -p iqtc10_g1819.q`),
 change both after `sbatch`, e.g. `sbatch -p iqtc13_g1819.q --qos=iqtc13_g1819_g21 ...`. All GPU partitions your account may use
 (iqtc10_g1819.q, iqtc13_g1819.q, iqtc10.q, iqtc09_gpu.q, qchem.q, fartor.q) are listed, with their QOS, as
-switched-off `##SBATCH` lines at the top of `slurm_openmm_gpu.sh`. If the env with MACE has
-another name, put `CONDA_ENV=thatname` in front of `sbatch`.
+switched-off `##SBATCH` lines at the top of `slurm_openmm_gpu.sh`. To use another env, put `CONDA_ENV=thatname` in front of `sbatch`.
+
+Measured by the check job on 2026-12-10 (R10_100, MACE-OFF23 small, RTX 3090): `--ml solute` 6.1 ns/day
+(one 200 ps pull about 0.8 h), `--ml all` 0.42 ns/day at 0.5 fs (one 200 ps pull about 11 h; the step-3
+equilibration about 12 h). `--ml none` takes minutes. The check also compares the ML forces with a finite
+difference of the ML energy and must print `force check PASSED` for both ML modes before any real run.
 
 ```bash
 cd ~/mlps4smd/toy_model/build_R10_100
@@ -109,7 +113,7 @@ Each task first prints `spring equilibrated at r0 = 7.00 A ...: N...N = 7.0xx A`
 Start step 4 for a system and mode only after its step-3 job has finished (`squeue -u $USER`).
 
 ## 5. Analyse (seconds; inside an interactive session: `srun -p iqtc09.q --qos=iqtc09_g21 -n 1 --pty bash`,
-then `. /etc/profile; module load anaconda/2025.06; conda activate openmmml`)
+then `. /etc/profile; module load anaconda/2025.06; conda activate openmmml-mace`)
 
 ```bash
 cd ~/mlps4smd/toy_model/build_R10_100
