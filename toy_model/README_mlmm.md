@@ -63,7 +63,10 @@ switched-off `##SBATCH` lines at the top of `slurm_openmm_gpu.sh`. To use anothe
 Measured by the check job on 2026-12-10 (R10_100, MACE-OFF23 small, RTX 3090): `--ml solute` 6.1 ns/day
 (one 200 ps pull about 0.8 h), `--ml all` 0.42 ns/day at 0.5 fs (one 200 ps pull about 11 h; the step-3
 equilibration about 12 h). `--ml none` takes minutes. The check also compares the ML forces with a finite
-difference of the ML energy and must print `force check PASSED` for both ML modes before any real run.
+difference of the ML energy and must print `force check PASSED` for both ML modes before any real run. Run that force check with `--steps 0 --precision double`: in
+float32 the `all` total (about 1.2 million kJ/mol) is rounded too coarsely for a finite difference and the check fails
+falsely (seen 2026-12-11: diffs 104-171 in float32, 21-47 in float64, same forces to 0.1 kJ/mol/nm in both). The
+remaining 3-5 % is finite-difference truncation at the strained tleap geometry (same in both modes). MD uses float32.
 
 ```bash
 cd ~/mlps4smd/toy_model/build_R10_100
