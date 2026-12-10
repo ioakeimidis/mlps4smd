@@ -19,6 +19,8 @@ Barrier position for R10_100: about 4.0 A (SI p. S23).
 Protocol per system and mode: force-field minimisation and heating (as the paper), switch to the chosen
 Hamiltonian, 20 ps discarded + 200 ps production with C and N restrained, 10 snapshots, then 10 pulls of 200 ps
 from 7.0 to 2.5 A (paper: 20 pulls of 1 ns), spring 5000 kcal/mol/A^2, Jarzynski with 500 half-set bootstraps.
+Each pull first switches the spring on at 7.0 A (1 ps) and equilibrates with it (5 ps) without counting work:
+Jarzynski needs the starting points to be in equilibrium with the spring, and the snapshots are not.
 
 All commands below are typed on the cluster. Lines starting with `#` are comments.
 
@@ -94,7 +96,7 @@ for SYS in R10_100 R10_080; do
   done
 done
 ```
-Each task ends with `wrote work_..._NN.csv: 224 rows, final work ... kcal/mol, largest |r - r0| ... A`.
+Each task first prints `spring equilibrated at r0 = 7.00 A ...: N...N = 7.0xx A`, and ends with `wrote work_..._NN.csv: 224 rows, final work ... kcal/mol, largest |r - r0| ... A`.
 `largest |r - r0|` should be below about 0.1 A (the spring is stiff); much larger means something pulled apart.
 
 ## 5. Analyse (any node, seconds)
@@ -114,7 +116,12 @@ whether `solute` and `all` keep, enlarge or remove it. Mean dissipated work well
 - Engine OpenMM 8.5 (paper: Amber 9). Force field GAFF + AM1-BCC (paper: RESP, hand-assigned vdW types);
   one-site methane with TraPPE-like LJ values still to be verified; TIP3P as in the paper.
 - 10 pulls of 200 ps (paper: 20 of 1 ns) from a 200 ps production (paper: 1 ns); snapshots 20 ps apart.
-- Binding site held by a 1000 kcal/mol/A^2 restraint, not frozen; pulls at constant volume (paper: NPT).
+- Binding site held by a 1000 kcal/mol/A^2 restraint on its heavy atoms, not frozen; pulls at constant volume (paper: NPT).
+- Spring energy 0.5*k*(r-r0)^2 with k = 5000 kcal/mol/A^2. Amber writes restraints as rk2*(r-r0)^2, so if the
+  paper's 5000 was Amber's rk2 the spring was twice as stiff. Both are far into the stiff-spring regime, so the
+  profile should not depend on it.
+- Barrier = peak minus bound minimum (Table S6 definition); the bound minimum is searched at r0 <= 3.6 A
+  (`jarzynski.py --bound-max`), because the bound state can lie above the unbound one.
 - Minimiser L-BFGS (paper: steepest descent); time step 1 fs in pulls (0.5 fs with ML water, which is flexible).
 - 8 A cut-off with PME for the force field (paper: not stated).
 - ML/MM uses mechanical embedding: ML atoms feel the force-field atoms only through force-field charges and LJ.

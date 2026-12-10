@@ -43,6 +43,9 @@ def make_platform(a):
 
 def build_mm_system(prmtop_file, cutoff_A=8.0, nonbonded=app.PME):
     top = app.AmberPrmtopFile(prmtop_file)
+    if nonbonded == app.NoCutoff:
+        # otherwise MACE/ANI see the prmtop box in the topology and run periodic anyway
+        top.topology.setPeriodicBoxVectors(None)
     kw = dict(nonbondedMethod=nonbonded, constraints=app.HBonds, rigidWater=True)
     if nonbonded != app.NoCutoff:
         kw["nonbondedCutoff"] = cutoff_A * unit.angstrom
@@ -147,8 +150,12 @@ def build_system(a, nonbonded=app.PME):
             empty.addParticle(mm_system.getParticleMass(i))
         empty.setDefaultPeriodicBoxVectors(*mm_system.getDefaultPeriodicBoxVectors())
         system = _create_mixed(potential, top.topology, empty, atoms, kw)
+        if nonbonded != app.NoCutoff:
+            # the empty System is non-periodic, so only the topology box makes the ML force periodic: check it did
+            assert system.usesPeriodicBoundaryConditions(), "ML force is not periodic in --ml all"
         cutoff = [f for f in mm_system.getForces() if isinstance(f, mm.NonbondedForce)][0].getCutoffDistance()
-        system.addForce(_cup_lj_force(mm_system, ids["cap"], atoms, cutoff))
+        # added only AFTER _create_mixed: if present before, openmm-ml would add exclusions for every ML pair
+        system.addForce(_cup_lj_force(mm_system, ids["cap"], atoms, cutoff.value_in_unit(unit.nanometer)))
         assert system.getNumConstraints() == 0
     _add_molecule_bonds(system, top.topology, atoms)
     return top, system, ids
@@ -249,10 +256,9 @@ def cmd_check(a):
                 sim.context.setVelocitiesToTemperature(300 * unit.kelvin, 1)
                 sim.step(10)                                  # warm-up (kernel compilation, model load)
                 t0 = time.time(); sim.step(a.steps)
-                sim.context.getState(getEnergy=True)          # wait for the GPU
+                st = sim.context.getState(getEnergy=True)     # also waits for the GPU
                 el = time.time() - t0
                 speed = ns_per_day(a.steps, dt, el)
-                st = sim.context.getState(getEnergy=True)
                 T = (2 * st.getKineticEnergy() / (unit.MOLAR_GAS_CONSTANT_R *
                      (3 * system.getNumParticles() - system.getNumConstraints()))).value_in_unit(unit.kelvin)
                 print(f"  {a.steps} steps of {dt*1000:.1f} fs in {el:.1f} s -> {speed:.2f} ns/day; T after = {T:.0f} K")
@@ -394,11 +400,13 @@ def cmd_pull(a):
                  f"{a.model}. Pull with the Hamiltonian the snapshot was equilibrated with.")
     top, system, ids = build_system(a)
     pos, vel, box = snap["pos"], snap["vel"], snap["box"]
-    fixed = ids["cap"] + ids["ccn"]               # binding site held in place (stiff restraint, not frozen)
+    # binding site held in place by a stiff restraint (not frozen); heavy atoms only, because a 1000 kcal/mol/A^2
+    # restraint on the light methyl hydrogens would be a ~7 fs vibration once ML removes their constraints
+    fixed = ids["cap"] + [i for i in ids["ccn"] if i in ids["heavy_dry"]]
     add_position_restraint(system, fixed, pos, "kfix")
     r_start, r_end = a.r_start / 10.0, a.r_end / 10.0
     spring = mm.CustomBondForce("0.5*ksmd*(r-r0)^2")
-    spring.addGlobalParameter("ksmd", a.k * K_PER_KCAL_A2)
+    spring.addGlobalParameter("ksmd", 0.0)        # switched on gradually below
     spring.addGlobalParameter("r0", r_start)
     spring.addBond(ids["ammN"], ids["nitN"], [])
     spring.setUsesPeriodicBoundaryConditions(True)
@@ -419,8 +427,24 @@ def cmd_pull(a):
     nchunks = int(round(ps / dt)) // chunk
     # record on a fixed r0 grid (every a.record_dA angstrom) whatever the pull length, so that the
     # smoothing window in jarzynski.py means the same distance for 200 ps and 1 ns pulls
-    record_every = max(1, int(round(nchunks * a.record_dA / (a.r_start - a.r_end))))
+    record_every = max(1, int(round(nchunks * a.record_dA / abs(a.r_start - a.r_end))))
     k = a.k * K_PER_KCAL_A2
+
+    # Jarzynski needs the start drawn from equilibrium of the t=0 Hamiltonian, which includes the stiff
+    # spring at r0 = r_start. The snapshot was made with weak position restraints (N...N spread ~0.3 A),
+    # so ramp the spring up gently, then equilibrate with it before any work is counted.
+    ramp_ps, hold_ps = (0.2, 0.5) if a.quick else (a.ramp_ps, a.hold_ps)
+    n_ramp = 50
+    per = max(1, int(round(ramp_ps / dt / n_ramp)))
+    for i in range(n_ramp):
+        sim.context.setParameter("ksmd", k * (i + 1) / n_ramp)
+        sim.step(per)
+    sim.step(int(round(hold_ps / dt)))
+    st = sim.context.getState(getPositions=True)
+    x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer)
+    print(f"spring equilibrated at r0 = {a.r_start:.2f} A for {ramp_ps}+{hold_ps} ps: "
+          f"N...N = {10*nn_distance_nm(x, ids, box_lengths_nm(st)):.3f} A", flush=True)
+
     W = 0.0                                       # kJ/mol
     rows = []
     t0 = time.time()
@@ -487,6 +511,10 @@ def main():
     q.add_argument("--r-start", dest="r_start", type=float, default=7.0)
     q.add_argument("--r-end", dest="r_end", type=float, default=2.5)
     q.add_argument("--k", type=float, default=5000.0, help="kcal/mol/A^2, energy 0.5*k*(r-r0)^2 (paper: 5000)")
+    q.add_argument("--ramp-ps", dest="ramp_ps", type=float, default=1.0,
+                   help="ps to switch the spring on at r0 = r-start before the pull (no work counted)")
+    q.add_argument("--hold-ps", dest="hold_ps", type=float, default=5.0,
+                   help="ps of equilibration with the full spring at r0 = r-start before the pull")
     q.add_argument("--chunk", type=int, default=100, help="MD steps between spring-centre updates")
     q.add_argument("--record-dA", dest="record_dA", type=float, default=0.02, help="output spacing in r0 (A)")
     a = p.parse_args()
