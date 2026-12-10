@@ -1,0 +1,132 @@
+# ML/MM steered MD of the toy binding site: how to run it on the HPC
+
+Status: written 2026-12-10, **not yet run anywhere**. Nothing here is a result.
+
+What this does: the SMD protocol of Schmidtke et al. 2011 (SI p. S16) for two systems, run three ways with one
+script (`smd_openmm.py`), all at the same pulling speed so that they can be compared:
+
+| `--ml`   | ML potential (MACE-OFF23 small) computes            | stays on the Amber force field          |
+|----------|-----------------------------------------------------|-----------------------------------------|
+| `none`   | nothing (force-field baseline)                      | everything                              |
+| `solute` | acetonitrile + ammonia (the H-bond itself)          | all water, cup                          |
+| `all`    | acetonitrile + ammonia + all water                  | methane cup only (LJ spheres, no charge)|
+
+Systems: **R10_100** (nitrile in line with the cup, A0 = 3.8 A^2, the paper's "buried" case) and **R10_080**
+(nitrile 2 A towards the sphere centre, A0 = 29 A^2, "exposed"). They are the pair of SI Table S6, so we have the
+paper's numbers at 300 K: barrier above the bound state 0.56 kcal/mol (R10_100) and 0.27 kcal/mol (R10_080).
+Barrier position for R10_100: about 4.0 A (SI p. S23).
+
+Protocol per system and mode: force-field minimisation and heating (as the paper), switch to the chosen
+Hamiltonian, 20 ps discarded + 200 ps production with C and N restrained, 10 snapshots, then 10 pulls of 200 ps
+from 7.0 to 2.5 A (paper: 20 pulls of 1 ns), spring 5000 kcal/mol/A^2, Jarzynski with 500 half-set bootstraps.
+Each pull first switches the spring on at 7.0 A (1 ps) and equilibrates with it (5 ps) without counting work:
+Jarzynski needs the starting points to be in equilibrium with the spring, and the snapshots are not.
+The spring centre moves every 2 fs (`--update-fs`). Moving it in larger jumps adds false dissipation, because the
+5000 kcal/mol/A^2 spring oscillates with a ~16 fs period (issue #5: 8.6 kcal/mol of fake free energy at 100 fs updates).
+
+All commands below are typed on the cluster. Lines starting with `#` are comments.
+
+## 0. Get the code onto the cluster (once)
+
+```bash
+cd ~                                     # or wherever you keep projects
+git clone https://github.com/ioakeimidis/mlps4smd.git     # private repo: needs your GitHub login or a token
+cd mlps4smd && git checkout claude/mlmm-smd               # until the pull request is merged; then use main
+cd toy_model
+```
+If `git clone` asks for a password and fails, copy the folder from your Mac instead:
+`scp -r toy_model portal03:~/mlps4smd/` (run that on the Mac).
+
+## 1. Build the two systems (CPU node, a few minutes)
+
+```bash
+qrsh -q iqtc09.q -pe smp 1               # interactive CPU session; NOT on portal03
+cd ~/mlps4smd/toy_model
+which tleap antechamber sqm              # all three must print a path (load AmberTools first if not)
+bash build_system.sh system_R10_100.pdb R10_100
+bash build_system.sh system_R10_080.pdb R10_080
+grep -i -E "warning|error" build_R10_100/leap.log
+grep -i "total.*charge\|unperturbed charge" build_R10_100/leap.log     # must be ~0
+```
+Expected: each `build_TAG/` folder has `system.prmtop`, `system.inpcrd`, `system_solvated.pdb`.
+Open one `system_solvated.pdb` in a viewer: cup of 18 spheres, acetonitrile at the bottom, ammonia 7 A above, water box.
+
+## 2. Check job on the GPU (about 10 minutes). Send me its output.
+
+First make sure the queue line in `qsub_openmm_gpu.sh` is right (`qconf -sql` lists queues; edit the
+`#$ -q` line; if `qconf -sc | grep -i gpu` shows a gpu resource, remove one `#` from the `##$ -l gpu=1` line).
+
+```bash
+cd ~/mlps4smd/toy_model/build_R10_100
+qsub -N check ../qsub_openmm_gpu.sh check --prmtop system.prmtop --inpcrd system.inpcrd
+qstat                                    # wait until the job disappears
+cat check.o*                             # paste the whole output back to Claude
+```
+Expected: `platforms: ... CUDA`, `torch.cuda.is_available() = True`, then for each of `none`, `solute`, `all`
+an energy table, a speed in ns/day, a time per 200 ps pull, and `OK`. Any `FAILED` line: stop and send it.
+If the compute node has no internet, the MACE model download fails: run the same `check` once on portal03 with
+`--platform CPU --modes solute --steps 0` (seconds, energies only) to download it into ~/.cache, then resubmit.
+
+Optional, cheap (CPU, seconds) - gas-phase H-bond strength of each Hamiltonian:
+```bash
+python ../smd_openmm.py scan --prmtop system.prmtop --inpcrd system.inpcrd --platform CPU
+```
+
+## 3. Equilibrate (one job per system and mode, six in total)
+
+```bash
+for SYS in R10_100 R10_080; do
+  cd ~/mlps4smd/toy_model/build_$SYS
+  for ML in none solute all; do
+    qsub -N eq_${ML}_$SYS ../qsub_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd \
+         --ml $ML --prod-ps 200 --nsnap 10 --discard-ps 20 --outdir eq_$ML
+  done
+done
+```
+Check when done (`cat eq_all_R10_100.o*`): 10 snapshot lines, N...N close to 7.0 A, T close to 300 K,
+density near 1.0 g/cm3 for `none` and `solute` (for `all`, the ML water may settle at a somewhat different density;
+note the value). 1-3 waters within 3.4 A of the nitrile N is normal for the exposed system; fewer for the buried one.
+
+## 4. Pull (one array job of 10 per system and mode)
+
+```bash
+for SYS in R10_100 R10_080; do
+  cd ~/mlps4smd/toy_model/build_$SYS
+  for ML in none solute all; do
+    qsub -N pull_${ML}_$SYS -t 1-10 ../qsub_openmm_gpu.sh pull --prmtop system.prmtop --ml $ML \
+         --snapshot eq_$ML/snap_SNAP.npz --out work_${ML}_SNAP.csv --seed 1SNAP --ps 200
+  done
+done
+```
+Each task first prints `spring equilibrated at r0 = 7.00 A ...: N...N = 7.0xx A`, and ends with `wrote work_..._NN.csv: 227 rows, final work ... kcal/mol, largest |r - r0| ... A`.
+`largest |r - r0|` should be below about 0.1 A (the spring is stiff); much larger means something pulled apart.
+
+## 5. Analyse (any node, seconds)
+
+```bash
+cd ~/mlps4smd/toy_model/build_R10_100
+for ML in none solute all; do
+  python ../jarzynski.py work_${ML}_*.csv --out profile_${ML} --label "R10_100 --ml $ML"
+done
+```
+Repeat in `build_R10_080`. Send back the printed lines and the `profile_*.png` files. What we look for:
+a barrier found in most bootstraps for R10_100 and in few for R10_080 with `none` (the paper's pattern), then
+whether `solute` and `all` keep, enlarge or remove it. Mean dissipated work well above ~0.6 kcal/mol means the
+200 ps pulls are too fast for that case.
+
+## Differences from the paper (say so in any write-up)
+- Engine OpenMM 8.5 (paper: Amber 9). Force field GAFF + AM1-BCC (paper: RESP, hand-assigned vdW types);
+  one-site methane with TraPPE-like LJ values still to be verified; TIP3P as in the paper.
+- 10 pulls of 200 ps (paper: 20 of 1 ns) from a 200 ps production (paper: 1 ns); snapshots 20 ps apart.
+- Binding site held by a 1000 kcal/mol/A^2 restraint on its heavy atoms, not frozen; pulls at constant volume (paper: NPT).
+- Spring energy 0.5*k*(r-r0)^2 with k = 5000 kcal/mol/A^2. Amber writes restraints as rk2*(r-r0)^2, so if the
+  paper's 5000 was Amber's rk2 the spring was twice as stiff. Both are far into the stiff-spring regime, so the
+  profile should not depend on it.
+- Barrier = peak minus bound minimum (Table S6 definition); the bound minimum is searched at r0 <= 3.6 A
+  (`jarzynski.py --bound-max`), because the bound state can lie above the unbound one.
+- Minimiser L-BFGS (paper: steepest descent); time step 1 fs in pulls (0.5 fs with ML water, which is flexible).
+- 8 A cut-off with PME for the force field (paper: not stated).
+- ML/MM uses mechanical embedding: ML atoms feel the force-field atoms only through force-field charges and LJ.
+  With `--ml all` this only concerns the uncharged cup (LJ only), so it is not an approximation for electrostatics.
+- `--ml all` water is MACE-OFF water, not TIP3P: its structure and density differ from TIP3P, which is part of
+  what is being tested, not a bug.

@@ -1,15 +1,25 @@
-"""Steered MD of the acetonitrile / NH3 methane-cup model, following Schmidtke et al. 2011 (SI pp. S14-S16).
+"""Steered MD of the acetonitrile / NH3 methane-cup model (Schmidtke et al. 2011, SI pp. S14-S16),
+with an optional machine-learned potential (openmm-ml) for part of the system.
 
-Two stages, run in this order:
+The force field is the Amber one in system.prmtop (made by build_system.sh: GAFF + AM1-BCC, TIP3P,
+one-site methane). The --ml option chooses what the ML potential computes:
+  none    : nothing, plain force field (the baseline)
+  solute  : acetonitrile + ammonia (the H-bond itself); everything else, including all water, stays classical
+  all     : everything except the methane cup (acetonitrile, ammonia and ALL water); the cup stays a
+            classical, uncharged Lennard-Jones sphere interacting with the rest by LJ only
+Run the same --ml and --model in every stage of one system: equil, then pull.
 
-  python smd_openmm.py equil --prmtop system.prmtop --inpcrd system.inpcrd --outdir eq --platform CPU --threads 8
-  python smd_openmm.py pull  --prmtop system.prmtop --snapshot eq/snap_00.npz --seed 1 --out work_00.csv --platform CPU --threads 8
+Stages (see README_mlmm.md for the order and the exact commands):
+  check : versions, platforms, energies and speed for each --ml mode   (run this first, on the GPU node)
+  scan  : gas-phase NH3...acetonitrile energy along the N...N line, force field vs ML (cheap, CPU is fine)
+  equil : minimise, heat 200->250 K (NVT) and 250->300 K (NPT) with the force field, then switch to the
+          chosen Hamiltonian and run production (C and N restrained), saving snapshots
+  pull  : one steered pull of the ammonia N towards the nitrile N from one snapshot; writes work vs r0
 
-Add --quick to either stage for a short smoke test that prints the speed in ns/day.
-
-NOT TESTED against a real OpenMM install. Differences from the paper are listed in README_smd.txt.
+Add --quick to equil or pull for a short smoke test that prints ns/day.
+NOT YET RUN on a real OpenMM / openmm-ml install. Differences from the paper are in README_mlmm.md.
 """
-import argparse, time, os
+import argparse, os, sys, time
 import numpy as np
 import openmm as mm
 import openmm.app as app
@@ -17,31 +27,39 @@ from openmm import unit
 
 K_PER_KCAL_A2 = 418.4        # kJ/mol/nm^2 per (kcal/mol/A^2)
 KJ_PER_KCAL = 4.184
-KB_KJ = 0.0083144626         # kJ/mol/K
+DEFAULT_DT_FS = {"none": 1.0, "solute": 1.0, "all": 0.5}   # pulls; ML water is flexible -> 0.5 fs
 
 
+# ------------------------------------------------------------------ building blocks
 def make_platform(a):
     if a.platform == "CPU":
         return mm.Platform.getPlatformByName("CPU"), {"Threads": str(a.threads)}
     if a.platform == "CUDA":
         return mm.Platform.getPlatformByName("CUDA"), {"Precision": "mixed"}
+    if a.platform == "OpenCL":
+        return mm.Platform.getPlatformByName("OpenCL"), {"Precision": "mixed"}
     return mm.Platform.getPlatformByName(a.platform), {}
 
 
-def build_system(prmtop_file, cutoff_A=8.0):
+def build_mm_system(prmtop_file, cutoff_A=8.0, nonbonded=app.PME):
     top = app.AmberPrmtopFile(prmtop_file)
-    system = top.createSystem(nonbondedMethod=app.PME,
-                              nonbondedCutoff=cutoff_A * unit.angstrom,
-                              constraints=app.HBonds, rigidWater=True)
-    return top, system
+    if nonbonded == app.NoCutoff:
+        # otherwise MACE/ANI see the prmtop box in the topology and run periodic anyway
+        top.topology.setPeriodicBoxVectors(None)
+    kw = dict(nonbondedMethod=nonbonded, constraints=app.HBonds, rigidWater=True)
+    if nonbonded != app.NoCutoff:
+        kw["nonbondedCutoff"] = cutoff_A * unit.angstrom
+    return top, top.createSystem(**kw)
 
 
 def classify(topology):
-    """Atom indices by residue name. Uses residue and atom NAMES, not elements."""
-    d = dict(cap=[], ccn=[], nh3=[], heavy_dry=[], water_O=[], nitN=None, ammN=None)
+    """Atom indices by residue name. Uses residue and atom NAMES, not elements
+    (the one-site methane has no proper element in the prmtop)."""
+    d = dict(cap=[], ccn=[], nh3=[], heavy_dry=[], water=[], water_O=[], nitN=None, ammN=None)
     for res in topology.residues():
         for at in res.atoms():
             if res.name in ("WAT", "HOH"):
+                d["water"].append(at.index)
                 if at.name.startswith("O"):
                     d["water_O"].append(at.index)
                 continue
@@ -55,9 +73,92 @@ def classify(topology):
                 d["nh3"].append(at.index)
                 if at.name[0] in "CN": d["heavy_dry"].append(at.index)
                 if at.name == "N1": d["ammN"] = at.index
-    assert len(d["cap"]) > 0 and d["nitN"] is not None and d["ammN"] is not None, \
+            else:
+                raise ValueError(f"unexpected residue {res.name} in the topology")
+    assert d["cap"] and d["nitN"] is not None and d["ammN"] is not None, \
         "Could not find residues CH4 / CCN / NH3 with atom N1 in the topology"
+    d["ml_solute"] = d["ccn"] + d["nh3"]
+    d["ml_all"] = sorted(set(range(topology.getNumAtoms())) - set(d["cap"]))
     return d
+
+
+def ml_kwargs(model, precision):
+    return {"precision": precision} if model.startswith("mace") and precision else {}
+
+
+def _create_mixed(potential, topology, system, atoms, kw):
+    try:
+        return potential.createMixedSystem(topology, system, atoms, **kw)
+    except ValueError as e:                     # newer openmm-ml asks this for periodic systems
+        if "mlLongRange" not in str(e):
+            raise
+        return potential.createMixedSystem(topology, system, atoms, mlLongRange=False, **kw)
+
+
+def _add_molecule_bonds(system, topology, atoms):
+    """Zero-strength bonds inside the ML region, so the barostat still scales whole molecules
+    (openmm-ml removes the bonded terms there). They add no energy and no force."""
+    s = set(atoms)
+    hb = mm.HarmonicBondForce()
+    for b in topology.bonds():
+        i, j = b[0].index, b[1].index
+        if i in s and j in s:
+            hb.addBond(i, j, 0.1, 0.0)
+    if hb.getNumBonds():
+        system.addForce(hb)
+
+
+def _cup_lj_force(mm_system, cap, others, cutoff_nm):
+    """Lennard-Jones between the cup and every other atom (and cup-cup), with the prmtop parameters."""
+    nb = [f for f in mm_system.getForces() if isinstance(f, mm.NonbondedForce)]
+    assert len(nb) == 1, "expected one NonbondedForce"
+    assert not any(isinstance(f, mm.CustomNonbondedForce) for f in mm_system.getForces()), \
+        "prmtop has an LJ table (NBFIX); --ml all would need the table copied"
+    nb = nb[0]
+    f = mm.CustomNonbondedForce("4*eps*((sig/r)^12-(sig/r)^6); sig=0.5*(sig1+sig2); eps=sqrt(eps1*eps2)")
+    f.addPerParticleParameter("sig"); f.addPerParticleParameter("eps")
+    for i in range(mm_system.getNumParticles()):
+        q, sig, eps = nb.getParticleParameters(i)
+        f.addParticle([sig.value_in_unit(unit.nanometer), eps.value_in_unit(unit.kilojoule_per_mole)])
+    for i in cap:
+        assert abs(nb.getParticleParameters(i)[0].value_in_unit(unit.elementary_charge)) < 1e-6, "cup atoms must be uncharged"
+    f.setNonbondedMethod(mm.CustomNonbondedForce.CutoffPeriodic)
+    f.setCutoffDistance(cutoff_nm)
+    f.addInteractionGroup(cap, others)
+    f.addInteractionGroup(cap, cap)
+    return f
+
+
+def build_system(a, nonbonded=app.PME):
+    """Return (topology, system, ids) for the Hamiltonian chosen by a.ml and a.model."""
+    top, mm_system = build_mm_system(a.prmtop, nonbonded=nonbonded)
+    ids = classify(top.topology)
+    if a.ml == "none":
+        return top, mm_system, ids
+    from openmmml import MLPotential
+    potential = MLPotential(a.model)
+    kw = ml_kwargs(a.model, a.precision)
+    if a.ml == "solute":
+        atoms = ids["ml_solute"]
+        system = _create_mixed(potential, top.topology, mm_system, atoms, kw)
+    else:   # "all"
+        # Not createMixedSystem(mm_system, ...): that adds one exception per ML pair (~10^7 here).
+        # Start from an empty System, let openmm-ml add the ML force, then add the cup's LJ back.
+        atoms = ids["ml_all"]
+        empty = mm.System()
+        for i in range(mm_system.getNumParticles()):
+            empty.addParticle(mm_system.getParticleMass(i))
+        empty.setDefaultPeriodicBoxVectors(*mm_system.getDefaultPeriodicBoxVectors())
+        system = _create_mixed(potential, top.topology, empty, atoms, kw)
+        if nonbonded != app.NoCutoff:
+            # the empty System is non-periodic, so only the topology box makes the ML force periodic: check it did
+            assert system.usesPeriodicBoundaryConditions(), "ML force is not periodic in --ml all"
+        cutoff = [f for f in mm_system.getForces() if isinstance(f, mm.NonbondedForce)][0].getCutoffDistance()
+        # added only AFTER _create_mixed: if present before, openmm-ml would add exclusions for every ML pair
+        system.addForce(_cup_lj_force(mm_system, ids["cap"], atoms, cutoff.value_in_unit(unit.nanometer)))
+        assert system.getNumConstraints() == 0
+    _add_molecule_bonds(system, top.topology, atoms)
+    return top, system, ids
 
 
 def add_position_restraint(system, indices, ref_nm, pname):
@@ -79,15 +180,145 @@ def min_image(dv, L):
     return dv - L * np.round(dv / L)
 
 
-# ------------------------------------------------------------------ stage 1
+def nn_distance_nm(x, ids, L):
+    return float(np.linalg.norm(min_image(x[ids["ammN"]] - x[ids["nitN"]], L)))
+
+
+def n_water_near(x, ids, L, cut_nm=0.34):
+    dv = min_image(x[np.array(ids["water_O"])] - x[ids["nitN"]], L)
+    return int(np.sum(np.linalg.norm(dv, axis=1) < cut_nm))
+
+
+def ns_per_day(steps, dt_ps, seconds):
+    return steps * dt_ps / 1000 / (seconds / 86400) if seconds > 0 else float("nan")
+
+
+def label_forces(system):
+    for i, f in enumerate(system.getForces()):
+        f.setForceGroup(min(i, 31))
+
+
+def energy_report(sim, system):
+    out = []
+    for i, f in enumerate(system.getForces()):
+        e = sim.context.getState(getEnergy=True, groups={min(i, 31)}).getPotentialEnergy()
+        out.append(f"    {f.__class__.__name__:28s} {e.value_in_unit(unit.kilocalorie_per_mole):14.2f} kcal/mol")
+    return "\n".join(out)
+
+
+def save_snapshot(path, st, a):
+    np.savez(path,
+             pos=st.getPositions(asNumpy=True).value_in_unit(unit.nanometer),
+             vel=st.getVelocities(asNumpy=True).value_in_unit(unit.nanometer / unit.picosecond),
+             box=st.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer),
+             ml=a.ml, model=a.model if a.ml != "none" else "")
+
+
+# ------------------------------------------------------------------ stage: check
+def cmd_check(a):
+    import platform as _pl
+    print(f"python {sys.version.split()[0]} on {_pl.node()}")
+    print(f"OpenMM {mm.__version__}; platforms: " +
+          ", ".join(mm.Platform.getPlatform(i).getName() for i in range(mm.Platform.getNumPlatforms())))
+    for mod in ("openmmml", "openmmtorch", "torch", "torchani", "mace"):
+        try:
+            m = __import__(mod); print(f"{mod} {getattr(m, '__version__', '?')}")
+        except Exception as e:
+            print(f"{mod}: NOT importable ({e.__class__.__name__}: {e})")
+    try:
+        import torch
+        print(f"torch.cuda.is_available() = {torch.cuda.is_available()}" +
+              (f", device 0 = {torch.cuda.get_device_name(0)}" if torch.cuda.is_available() else ""))
+    except Exception:
+        pass
+    crd = app.AmberInpcrdFile(a.inpcrd)
+    for mode in a.modes.split(","):
+        a.ml = mode
+        print(f"\n=== --ml {mode}" + ("" if mode == "none" else f" --model {a.model}") + " ===")
+        try:
+            t0 = time.time()
+            top, system, ids = build_system(a)
+            print(f"  atoms {system.getNumParticles()}, constraints {system.getNumConstraints()}, "
+                  f"cup {len(ids['cap'])}, waters {len(ids['water_O'])}, ML atoms "
+                  f"{0 if mode == 'none' else len(ids['ml_' + mode])}; built in {time.time()-t0:.1f} s")
+            label_forces(system)
+            plat, props = make_platform(a)
+            dt = DEFAULT_DT_FS[mode] / 1000
+            integ = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
+            sim = app.Simulation(top.topology, system, integ, plat, props)
+            sim.context.setPositions(crd.positions)
+            if crd.boxVectors is not None:
+                sim.context.setPeriodicBoxVectors(*crd.boxVectors)
+            print(f"  platform {sim.context.getPlatform().getName()}")
+            print("  energy by force at the tleap coordinates:\n" + energy_report(sim, system))
+            if a.steps > 0:
+                sim.minimizeEnergy(maxIterations=200)
+                sim.context.setVelocitiesToTemperature(300 * unit.kelvin, 1)
+                sim.step(10)                                  # warm-up (kernel compilation, model load)
+                t0 = time.time(); sim.step(a.steps)
+                st = sim.context.getState(getEnergy=True)     # also waits for the GPU
+                el = time.time() - t0
+                speed = ns_per_day(a.steps, dt, el)
+                T = (2 * st.getKineticEnergy() / (unit.MOLAR_GAS_CONSTANT_R *
+                     (3 * system.getNumParticles() - system.getNumConstraints()))).value_in_unit(unit.kelvin)
+                print(f"  {a.steps} steps of {dt*1000:.1f} fs in {el:.1f} s -> {speed:.2f} ns/day; T after = {T:.0f} K")
+                print(f"  one 200 ps pull would take about {0.2/speed*24:.1f} h; 1 ns about {1/speed*24:.1f} h")
+            print("  OK")
+        except Exception as e:
+            print(f"  FAILED: {e.__class__.__name__}: {e}")
+
+
+# ------------------------------------------------------------------ stage: scan
+def cmd_scan(a):
+    """Gas-phase interaction energy of the NH3...NCCH3 pair from the tleap geometry, moved rigidly
+    along the N...N line. Everything else in the prmtop is switched off. Rough: unrelaxed geometry, one orientation."""
+    crd = app.AmberInpcrdFile(a.inpcrd)
+    x0 = np.array(crd.positions.value_in_unit(unit.nanometer))
+    rows = {}
+    for mode in ("none", "solute"):
+        a.ml = mode
+        top, system, ids = build_system(a, nonbonded=app.NoCutoff)
+        keep = set(ids["ml_solute"])
+        nb = [f for f in system.getForces() if isinstance(f, mm.NonbondedForce)][0]
+        for i in range(system.getNumParticles()):
+            if i not in keep:
+                q, s, e = nb.getParticleParameters(i); nb.setParticleParameters(i, 0.0, s, 0.0)
+        for k in range(nb.getNumExceptions()):
+            i, j, q, s, e = nb.getExceptionParameters(k)
+            if i not in keep or j not in keep:
+                nb.setExceptionParameters(k, i, j, 0.0, s, 0.0)
+        for f in list(system.getForces()):
+            if isinstance(f, mm.CustomNonbondedForce):           # cup LJ (only in --ml all; not used here)
+                raise RuntimeError("unexpected CustomNonbondedForce")
+        integ = mm.VerletIntegrator(0.001)
+        ctx = mm.Context(system, integ, mm.Platform.getPlatformByName("Reference" if a.platform == "Reference" else "CPU"))
+        u = x0[ids["ammN"]] - x0[ids["nitN"]]; d0 = np.linalg.norm(u); u /= d0
+        out = []
+        for d in a.distances:
+            x = x0.copy(); x[ids["nh3"]] += (d / 10 - d0) * u
+            ctx.setPositions(x)
+            out.append(ctx.getState(getEnergy=True).getPotentialEnergy().value_in_unit(unit.kilocalorie_per_mole))
+        rows[mode] = np.array(out) - out[-1]
+    label = a.model
+    print(f"Gas-phase NH3...NCCH3 interaction energy (kcal/mol), relative to N...N = {a.distances[-1]:.1f} A")
+    print(f"{'N...N (A)':>10} {'force field':>12} {label:>18}")
+    for i, d in enumerate(a.distances):
+        print(f"{d:10.2f} {rows['none'][i]:12.2f} {rows['solute'][i]:18.2f}")
+    print("Reference point (paper, note 20): MP2 HCN...NH3 about -1.7 kcal/mol at its optimum (BSSE-corrected).")
+
+
+# ------------------------------------------------------------------ stage: equil
 def cmd_equil(a):
     os.makedirs(a.outdir, exist_ok=True)
-    top, system = build_system(a.prmtop)
     crd = app.AmberInpcrdFile(a.inpcrd)
-    ids = classify(top.topology)
     ref = np.array(crd.positions.value_in_unit(unit.nanometer))
-    add_position_restraint(system, ids["heavy_dry"], ref, "kr")      # all C and N atoms, as in the paper
     plat, props = make_platform(a)
+
+    # 1) minimise and heat with the force field (cheap; same for every --ml mode)
+    ml_wanted = a.ml
+    a.ml = "none"
+    top, system, ids = build_system(a)
+    add_position_restraint(system, ids["heavy_dry"], ref, "kr")     # all C and N atoms, as in the paper
     dt = 0.002
     integ = mm.LangevinMiddleIntegrator(200 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
     integ.setRandomNumberSeed(a.seed)
@@ -95,66 +326,95 @@ def cmd_equil(a):
     sim.context.setPositions(crd.positions)
     if crd.boxVectors is not None:
         sim.context.setPeriodicBoxVectors(*crd.boxVectors)
-
-    # minimisation, restraint 100 kcal/mol/A^2 (OpenMM L-BFGS instead of Amber steepest descent)
     sim.context.setParameter("kr", 100 * K_PER_KCAL_A2)
-    sim.minimizeEnergy(maxIterations=5000)
+    sim.minimizeEnergy(maxIterations=5000)                       # OpenMM L-BFGS (paper: steepest descent)
     sim.context.setVelocitiesToTemperature(200 * unit.kelvin, a.seed)
     sim.context.setParameter("kr", 10 * K_PER_KCAL_A2)
-
     heat1_ps, heat2_ps = (2.0, 2.5) if a.quick else (20.0, 25.0)
-    prod_ps = 10.0 if a.quick else 1000.0
-    t0 = time.time(); steps_done = 0
-
-    n = 20                                            # 200 -> 250 K, constant volume
+    n = 20
     per = int(round(heat1_ps / n / dt))
-    for i in range(n):
+    for i in range(n):                                           # 200 -> 250 K, constant volume
         integ.setTemperature((200 + 50 * (i + 1) / n) * unit.kelvin)
-        sim.step(per); steps_done += per
-
-    system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 250 * unit.kelvin, 25))   # isotropic by default
+        sim.step(per)
+    system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 250 * unit.kelvin, 25))
     sim.context.reinitialize(preserveState=True)
-    sim.context.setParameter("kr", 10 * K_PER_KCAL_A2)
     per = int(round(heat2_ps / n / dt))
-    for i in range(n):                                # 250 -> 300 K, constant pressure
+    for i in range(n):                                           # 250 -> 300 K, constant pressure
         T = 250 + 50 * (i + 1) / n
         integ.setTemperature(T * unit.kelvin)
         sim.context.setParameter(mm.MonteCarloBarostat.Temperature(), T * unit.kelvin)
-        sim.step(per); steps_done += per
+        sim.step(per)
+    st = sim.context.getState(getPositions=True, getVelocities=True, enforcePeriodicBox=False)
+    L = box_lengths_nm(st)
+    print(f"heated with the force field: box {10*L[0]:.1f} x {10*L[1]:.1f} x {10*L[2]:.1f} A", flush=True)
 
-    nsnap = 20                                        # production, 20 evenly spaced snapshots
+    # 2) switch to the production Hamiltonian (same as the pulls will use)
+    a.ml = ml_wanted
+    if a.ml != "none":
+        top, system, ids = build_system(a)
+        add_position_restraint(system, ids["heavy_dry"], ref, "kr")
+        system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 300 * unit.kelvin, 25))
+        dt = (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
+        integ = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
+        integ.setRandomNumberSeed(a.seed + 1)
+        sim = app.Simulation(top.topology, system, integ, plat, props)
+        sim.context.setPeriodicBoxVectors(*st.getPeriodicBoxVectors())
+        sim.context.setPositions(st.getPositions())
+        sim.context.setParameter("kr", 10 * K_PER_KCAL_A2)
+        e0 = sim.context.getState(getEnergy=True).getPotentialEnergy()
+        sim.minimizeEnergy(maxIterations=a.ml_min_iter)            # relax bonds/water to the ML surface
+        e1 = sim.context.getState(getEnergy=True).getPotentialEnergy()
+        print(f"switched to --ml {a.ml} ({a.model}); minimised {e0.value_in_unit(unit.kilocalorie_per_mole):.1f} -> "
+              f"{e1.value_in_unit(unit.kilocalorie_per_mole):.1f} kcal/mol", flush=True)
+        sim.context.setVelocitiesToTemperature(300 * unit.kelvin, a.seed + 1)
+    else:
+        sim.context.setParameter("kr", 10 * K_PER_KCAL_A2)
+
+    # 3) production with C and N restrained (10 kcal/mol/A^2), evenly spaced snapshots
+    prod_ps = 10.0 if a.quick else a.prod_ps
+    discard_ps = 1.0 if a.quick else a.discard_ps
+    nsnap = a.nsnap
+    t0 = time.time(); steps_done = 0
+    k = int(round(discard_ps / dt)); sim.step(k); steps_done += k
     per = int(round(prod_ps / nsnap / dt))
-    for k in range(nsnap):
+    for s in range(nsnap):
         sim.step(per); steps_done += per
-        st = sim.context.getState(getPositions=True, getVelocities=True)
-        np.savez(os.path.join(a.outdir, f"snap_{k:02d}.npz"),
-                 pos=st.getPositions(asNumpy=True).value_in_unit(unit.nanometer),
-                 vel=st.getVelocities(asNumpy=True).value_in_unit(unit.nanometer / unit.picosecond),
-                 box=st.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer))
-        d = (np.array(st.getPositions(asNumpy=True).value_in_unit(unit.nanometer))[ids["ammN"]]
-             - np.array(st.getPositions(asNumpy=True).value_in_unit(unit.nanometer))[ids["nitN"]])
-        print(f"snapshot {k:02d}: N...N = {10*np.linalg.norm(d):.2f} A", flush=True)
+        st = sim.context.getState(getPositions=True, getVelocities=True, getEnergy=True)
+        save_snapshot(os.path.join(a.outdir, f"snap_{s:02d}.npz"), st, a)
+        x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer); L = box_lengths_nm(st)
+        T = (2 * st.getKineticEnergy() / (unit.MOLAR_GAS_CONSTANT_R *
+             (3 * system.getNumParticles() - system.getNumConstraints()))).value_in_unit(unit.kelvin)
+        dens = (sum(system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles()))
+                * 1.66054 / np.prod(L * 10) )
+        print(f"snapshot {s:02d}: N...N {10*nn_distance_nm(x, ids, L):.2f} A, waters within 3.4 A of nitrile N "
+              f"{n_water_near(x, ids, L)}, T {T:.0f} K, density {dens:.3f} g/cm3", flush=True)
     el = time.time() - t0
-    print(f"speed: {steps_done*dt/1000/(el/86400):.1f} ns/day  ({steps_done*dt:.0f} ps in {el:.0f} s)")
+    print(f"production speed: {ns_per_day(steps_done, dt, el):.2f} ns/day ({steps_done*dt:.0f} ps in {el:.0f} s)")
 
 
-# ------------------------------------------------------------------ stage 2
+# ------------------------------------------------------------------ stage: pull
 def cmd_pull(a):
-    top, system = build_system(a.prmtop)
-    ids = classify(top.topology)
     snap = np.load(a.snapshot)
+    if str(snap["ml"]) != a.ml or (a.ml != "none" and str(snap["model"]) != a.model):
+        sys.exit(f"snapshot was made with --ml {snap['ml']} {snap['model']}, but this pull asks for --ml {a.ml} "
+                 f"{a.model}. Pull with the Hamiltonian the snapshot was equilibrated with.")
+    top, system, ids = build_system(a)
     pos, vel, box = snap["pos"], snap["vel"], snap["box"]
-    fixed = ids["cap"] + ids["ccn"]                   # binding site held in place (stiff restraint, not mass 0)
+    # binding site held in place by a stiff restraint (not frozen); heavy atoms only, because a 1000 kcal/mol/A^2
+    # restraint on the light methyl hydrogens would be a ~7 fs vibration once ML removes their constraints
+    fixed = ids["cap"] + [i for i in ids["ccn"] if i in ids["heavy_dry"]]
     add_position_restraint(system, fixed, pos, "kfix")
     r_start, r_end = a.r_start / 10.0, a.r_end / 10.0
     spring = mm.CustomBondForce("0.5*ksmd*(r-r0)^2")
-    spring.addGlobalParameter("ksmd", a.k * K_PER_KCAL_A2)
+    spring.addGlobalParameter("ksmd", 0.0)        # switched on gradually below
     spring.addGlobalParameter("r0", r_start)
     spring.addBond(ids["ammN"], ids["nitN"], [])
+    spring.setUsesPeriodicBoundaryConditions(True)
     system.addForce(spring)
 
     plat, props = make_platform(a)
-    integ = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 6 / unit.picosecond, a.dt * unit.picoseconds)
+    dt = (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
+    integ = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
     integ.setRandomNumberSeed(a.seed)
     sim = app.Simulation(top.topology, system, integ, plat, props)
     sim.context.setPeriodicBoxVectors(*box)
@@ -163,63 +423,107 @@ def cmd_pull(a):
     sim.context.setParameter("kfix", 1000 * K_PER_KCAL_A2)
 
     ps = 20.0 if a.quick else a.ps
-    nsteps = int(round(ps / a.dt))
-    chunk = a.chunk
-    nchunks = nsteps // chunk
+    # move the spring centre often: the spring period is ~16 fs, and a jump of r0 held for longer than a
+    # fraction of that injects ~0.5*k*dr0^2 of spurious dissipation per jump (issue #5: 3-8 kcal/mol at 50-100 fs)
+    chunk = max(1, int(round(a.update_fs / (dt * 1000))))
+    nchunks = int(round(ps / dt)) // chunk
+    # record on a fixed r0 grid (every a.record_dA angstrom) whatever the pull length, so that the
+    # smoothing window in jarzynski.py means the same distance for 200 ps and 1 ns pulls
+    record_every = max(1, int(round(nchunks * a.record_dA / abs(a.r_start - a.r_end))))
     k = a.k * K_PER_KCAL_A2
-    W = 0.0                                           # kJ/mol
+
+    # Jarzynski needs the start drawn from equilibrium of the t=0 Hamiltonian, which includes the stiff
+    # spring at r0 = r_start. The snapshot was made with weak position restraints (N...N spread ~0.3 A),
+    # so ramp the spring up gently, then equilibrate with it before any work is counted.
+    ramp_ps, hold_ps = (0.2, 0.5) if a.quick else (a.ramp_ps, a.hold_ps)
+    n_ramp = 50
+    per = max(1, int(round(ramp_ps / dt / n_ramp)))
+    for i in range(n_ramp):
+        sim.context.setParameter("ksmd", k * (i + 1) / n_ramp)
+        sim.step(per)
+    sim.step(int(round(hold_ps / dt)))
+    st = sim.context.getState(getPositions=True)
+    x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer)
+    print(f"spring equilibrated at r0 = {a.r_start:.2f} A for {ramp_ps}+{hold_ps} ps: "
+          f"N...N = {10*nn_distance_nm(x, ids, box_lengths_nm(st)):.3f} A", flush=True)
+
+    W = 0.0                                       # kJ/mol
     rows = []
-    wO = np.array(ids["water_O"])
     t0 = time.time()
     for c in range(nchunks):
         r0_old = r_start + (r_end - r_start) * c / nchunks
         r0_new = r_start + (r_end - r_start) * (c + 1) / nchunks
         st = sim.context.getState(getPositions=True)
-        x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer)
-        r = np.linalg.norm(x[ids["ammN"]] - x[ids["nitN"]])
-        # work of moving the spring centre at fixed configuration (exact for Jarzynski)
+        x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer); L = box_lengths_nm(st)
+        r = nn_distance_nm(x, ids, L)
+        if c % record_every == 0:
+            rows.append((10 * r0_old, W / KJ_PER_KCAL, 10 * r, n_water_near(x, ids, L)))
+        # work of moving the spring centre at fixed configuration (exact protocol work for Jarzynski)
         W += 0.5 * k * ((r - r0_new) ** 2 - (r - r0_old) ** 2)
         sim.context.setParameter("r0", r0_new)
-        if c % a.record_every == 0:
-            L = box_lengths_nm(st)
-            dv = min_image(x[wO] - x[ids["nitN"]], L)
-            nwat = int(np.sum(np.linalg.norm(dv, axis=1) < 0.34))
-            rows.append((10 * r0_old, W / KJ_PER_KCAL, 10 * r, nwat))
         sim.step(chunk)
     st = sim.context.getState(getPositions=True)
-    x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer)
-    r = np.linalg.norm(x[ids["ammN"]] - x[ids["nitN"]])
-    rows.append((10 * r_end, W / KJ_PER_KCAL, 10 * r, -1))
+    x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer); L = box_lengths_nm(st)
+    rows.append((10 * r_end, W / KJ_PER_KCAL, 10 * nn_distance_nm(x, ids, L), n_water_near(x, ids, L)))
     np.savetxt(a.out, np.array(rows), delimiter=",", header="r0_A,work_kcal,r_A,n_water_3p4A",
                comments="", fmt=["%.4f", "%.4f", "%.4f", "%d"])
     el = time.time() - t0
-    print(f"wrote {a.out}: {len(rows)} rows, final work {W/KJ_PER_KCAL:.2f} kcal/mol")
-    print(f"speed: {nchunks*chunk*a.dt/1000/(el/86400):.1f} ns/day  ({nchunks*chunk*a.dt:.0f} ps in {el:.0f} s)")
+    lag = max(abs(r_[0] - r_[2]) for r_ in rows)
+    print(f"wrote {a.out}: {len(rows)} rows, final work {W/KJ_PER_KCAL:.2f} kcal/mol, "
+          f"largest |r - r0| {lag:.3f} A")
+    print(f"speed: {ns_per_day(nchunks*chunk, dt, el):.2f} ns/day ({nchunks*chunk*dt:.0f} ps in {el:.0f} s)")
 
 
+# ------------------------------------------------------------------ command line
 def main():
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("equil", "pull"):
+    for name in ("check", "scan", "equil", "pull"):
         s = sub.add_parser(name)
         s.add_argument("--prmtop", required=True)
-        s.add_argument("--platform", default="CPU", choices=["CPU", "CUDA", "OpenCL", "Reference"])
-        s.add_argument("--threads", type=int, default=8)
-        s.add_argument("--seed", type=int, default=1)
-        s.add_argument("--quick", action="store_true", help="short smoke test")
+        s.add_argument("--platform", default="CUDA", choices=["CUDA", "OpenCL", "CPU", "Reference"])
+        s.add_argument("--threads", type=int, default=1, help="CPU platform only")
+        s.add_argument("--model", default="mace-off23-small",
+                       help="openmm-ml model name, e.g. mace-off23-small (default) or ani2x")
+        s.add_argument("--precision", default="single", help="MACE only: single (MD) or double")
+        if name in ("equil", "pull"):
+            s.add_argument("--ml", default="none", choices=["none", "solute", "all"])
+            s.add_argument("--seed", type=int, default=1)
+            s.add_argument("--quick", action="store_true", help="short smoke test")
+            s.add_argument("--dt", type=float, default=None,
+                           help="time step in fs for ML production and pulls (default 1.0; 0.5 for --ml all)")
+    c = sub.choices["check"]
+    c.add_argument("--inpcrd", required=True)
+    c.add_argument("--modes", default="none,solute,all")
+    c.add_argument("--steps", type=int, default=500, help="MD steps to time per mode (0: energies only)")
+    s = sub.choices["scan"]
+    s.add_argument("--inpcrd", required=True)
+    s.add_argument("--distances", type=float, nargs="+",
+                   default=[2.6, 2.8, 3.0, 3.2, 3.4, 3.6, 4.0, 4.5, 5.0, 6.0, 8.0, 10.0])
     e = sub.choices["equil"]
     e.add_argument("--inpcrd", required=True); e.add_argument("--outdir", default="eq")
+    e.add_argument("--prod-ps", dest="prod_ps", type=float, default=1000.0, help="paper: 1000")
+    e.add_argument("--nsnap", type=int, default=20, help="paper: 20")
+    e.add_argument("--discard-ps", dest="discard_ps", type=float, default=0.0,
+                   help="production time thrown away before the first snapshot (use ~20 for ML)")
+    e.add_argument("--ml-min-iter", dest="ml_min_iter", type=int, default=500)
     q = sub.choices["pull"]
     q.add_argument("--snapshot", required=True); q.add_argument("--out", default="work.csv")
-    q.add_argument("--ps", type=float, default=1000.0, help="pull length in ps (paper: 1000)")
+    q.add_argument("--ps", type=float, default=200.0, help="pull length in ps (paper: 1000)")
     q.add_argument("--r-start", dest="r_start", type=float, default=7.0)
     q.add_argument("--r-end", dest="r_end", type=float, default=2.5)
-    q.add_argument("--k", type=float, default=5000.0, help="kcal/mol/A^2 (paper: 5000)")
-    q.add_argument("--dt", type=float, default=0.001, help="ps; 1 fs because the spring is very stiff")
-    q.add_argument("--chunk", type=int, default=100, help="MD steps between spring-centre updates")
-    q.add_argument("--record-every", dest="record_every", type=int, default=10)
+    q.add_argument("--k", type=float, default=5000.0, help="kcal/mol/A^2, energy 0.5*k*(r-r0)^2 (paper: 5000)")
+    q.add_argument("--ramp-ps", dest="ramp_ps", type=float, default=1.0,
+                   help="ps to switch the spring on at r0 = r-start before the pull (no work counted)")
+    q.add_argument("--hold-ps", dest="hold_ps", type=float, default=5.0,
+                   help="ps of equilibration with the full spring at r0 = r-start before the pull")
+    q.add_argument("--update-fs", dest="update_fs", type=float, default=2.0,
+                   help="fs between spring-centre updates (keep well below the ~16 fs spring period)")
+    q.add_argument("--record-dA", dest="record_dA", type=float, default=0.02, help="output spacing in r0 (A)")
     a = p.parse_args()
-    {"equil": cmd_equil, "pull": cmd_pull}[a.cmd](a)
+    if a.cmd == "check":
+        a.ml = "none"
+    {"check": cmd_check, "scan": cmd_scan, "equil": cmd_equil, "pull": cmd_pull}[a.cmd](a)
 
 
 if __name__ == "__main__":
