@@ -34,6 +34,7 @@ USER_CHARGES
 
 @<TRIPOS>ATOM
       1 C1          0.0000    0.0000    0.0000 CM        1 CH4       0.000000
+@<TRIPOS>BOND
 @<TRIPOS>SUBSTRUCTURE
      1 CH4         1 TEMP              0 ****  ****    0 ROOT
 MOL
@@ -58,6 +59,7 @@ FRC
 cat > leap.in <<'LEAP'
 source leaprc.gaff
 source leaprc.water.tip3p
+addAtomTypes { { "CM" "C" "sp3" } }
 loadamberparams ccn.frcmod
 loadamberparams nh3.frcmod
 loadamberparams ch4.frcmod
