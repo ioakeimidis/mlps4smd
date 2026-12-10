@@ -31,11 +31,11 @@ All commands below are typed on the cluster. Lines starting with `#` are comment
 ```bash
 cd ~                                     # or wherever you keep projects
 git clone https://github.com/ioakeimidis/mlps4smd.git     # private repo: needs your GitHub login or a token
-cd mlps4smd && git checkout claude/mlmm-smd               # until the pull request is merged; then use main
-cd toy_model
+cd mlps4smd/toy_model                    # stays on main (has slurm_openmm_gpu.sh and the built systems)
 ```
-If `git clone` asks for a password and fails, copy the folder from your Mac instead:
-`scp -r toy_model portal03:~/mlps4smd/` (run that on the Mac).
+If you already cloned earlier, update with `cd ~/mlps4smd && git checkout main && git pull`.
+If `git clone` asks for a password and fails, copy the folder from your Mac instead (run both on the Mac):
+`ssh portal03 mkdir -p ~/mlps4smd && scp -r toy_model portal03:~/mlps4smd/`
 
 ## 1. The two systems are already built (nothing to do)
 
@@ -73,12 +73,18 @@ cat check_*.out                          # paste the whole output back to Claude
 ```
 Expected: `platforms: ... CUDA`, `torch.cuda.is_available() = True`, then for each of `none`, `solute`, `all`
 an energy table, a speed in ns/day, a time per 200 ps pull, and `OK`. Any `FAILED` line: stop and send it.
-If the compute node has no internet, the MACE model download fails: run the same `check` once on portal03 with
-`--platform CPU --modes solute --steps 0` (seconds, energies only) to download it into ~/.cache, then resubmit.
-
-Optional, cheap (CPU, seconds) - gas-phase H-bond strength of each Hamiltonian:
+If the compute node has no internet, the MACE model download fails: run this once on `portal03` (seconds,
+energies only) to download the weights into `~/.cache`, then resubmit the `sbatch` job above:
 ```bash
-python ../smd_openmm.py scan --prmtop system.prmtop --inpcrd system.inpcrd --platform CPU
+. /etc/profile; module load anaconda/2025.06
+source "$(conda info --base)/etc/profile.d/conda.sh" && conda activate openmmml-mace
+cd ~/mlps4smd/toy_model/build_R10_100
+"$CONDA_PREFIX/bin/python" ../smd_openmm.py check --prmtop system.prmtop --inpcrd system.inpcrd --platform CPU --modes solute --steps 0
+```
+
+Optional, cheap (CPU, seconds; after activating `openmmml-mace` as above) - gas-phase H-bond strength of each Hamiltonian:
+```bash
+"$CONDA_PREFIX/bin/python" ../smd_openmm.py scan --prmtop system.prmtop --inpcrd system.inpcrd --platform CPU
 ```
 
 ## 3. Equilibrate (one job per system and mode, six in total)
@@ -113,12 +119,12 @@ Each task first prints `spring equilibrated at r0 = 7.00 A ...: N...N = 7.0xx A`
 Start step 4 for a system and mode only after its step-3 job has finished (`squeue -u $USER`).
 
 ## 5. Analyse (seconds; inside an interactive session: `srun -p iqtc09.q --qos=iqtc09_g21 -n 1 --pty bash`,
-then `. /etc/profile; module load anaconda/2025.06; conda activate openmmml-mace`)
+then `. /etc/profile; module load anaconda/2025.06; source "$(conda info --base)/etc/profile.d/conda.sh"; conda activate openmmml-mace`)
 
 ```bash
 cd ~/mlps4smd/toy_model/build_R10_100
 for ML in none solute all; do
-  python ../jarzynski.py work_${ML}_*.csv --out profile_${ML} --label "R10_100 --ml $ML"
+  "$CONDA_PREFIX/bin/python" ../jarzynski.py work_${ML}_*.csv --out profile_${ML} --label "R10_100 --ml $ML"
 done
 ```
 Repeat in `build_R10_080`. Send back the printed lines and the `profile_*.png` files. What we look for:
