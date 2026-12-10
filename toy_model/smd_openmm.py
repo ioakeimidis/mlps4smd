@@ -423,7 +423,9 @@ def cmd_pull(a):
     sim.context.setParameter("kfix", 1000 * K_PER_KCAL_A2)
 
     ps = 20.0 if a.quick else a.ps
-    chunk = a.chunk
+    # move the spring centre often: the spring period is ~16 fs, and a jump of r0 held for longer than a
+    # fraction of that injects ~0.5*k*dr0^2 of spurious dissipation per jump (issue #5: 3-8 kcal/mol at 50-100 fs)
+    chunk = max(1, int(round(a.update_fs / (dt * 1000))))
     nchunks = int(round(ps / dt)) // chunk
     # record on a fixed r0 grid (every a.record_dA angstrom) whatever the pull length, so that the
     # smoothing window in jarzynski.py means the same distance for 200 ps and 1 ns pulls
@@ -515,7 +517,8 @@ def main():
                    help="ps to switch the spring on at r0 = r-start before the pull (no work counted)")
     q.add_argument("--hold-ps", dest="hold_ps", type=float, default=5.0,
                    help="ps of equilibration with the full spring at r0 = r-start before the pull")
-    q.add_argument("--chunk", type=int, default=100, help="MD steps between spring-centre updates")
+    q.add_argument("--update-fs", dest="update_fs", type=float, default=2.0,
+                   help="fs between spring-centre updates (keep well below the ~16 fs spring period)")
     q.add_argument("--record-dA", dest="record_dA", type=float, default=0.02, help="output spacing in r0 (A)")
     a = p.parse_args()
     if a.cmd == "check":

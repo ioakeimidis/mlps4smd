@@ -21,6 +21,8 @@ Hamiltonian, 20 ps discarded + 200 ps production with C and N restrained, 10 sna
 from 7.0 to 2.5 A (paper: 20 pulls of 1 ns), spring 5000 kcal/mol/A^2, Jarzynski with 500 half-set bootstraps.
 Each pull first switches the spring on at 7.0 A (1 ps) and equilibrates with it (5 ps) without counting work:
 Jarzynski needs the starting points to be in equilibrium with the spring, and the snapshots are not.
+The spring centre moves every 2 fs (`--update-fs`). Moving it in larger jumps adds false dissipation, because the
+5000 kcal/mol/A^2 spring oscillates with a ~16 fs period (issue #5: 8.6 kcal/mol of fake free energy at 100 fs updates).
 
 All commands below are typed on the cluster. Lines starting with `#` are comments.
 
@@ -96,7 +98,7 @@ for SYS in R10_100 R10_080; do
   done
 done
 ```
-Each task first prints `spring equilibrated at r0 = 7.00 A ...: N...N = 7.0xx A`, and ends with `wrote work_..._NN.csv: 224 rows, final work ... kcal/mol, largest |r - r0| ... A`.
+Each task first prints `spring equilibrated at r0 = 7.00 A ...: N...N = 7.0xx A`, and ends with `wrote work_..._NN.csv: 227 rows, final work ... kcal/mol, largest |r - r0| ... A`.
 `largest |r - r0|` should be below about 0.1 A (the spring is stiff); much larger means something pulled apart.
 
 ## 5. Analyse (any node, seconds)
