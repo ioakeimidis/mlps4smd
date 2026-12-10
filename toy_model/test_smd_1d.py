@@ -246,6 +246,7 @@ def test_slow_pull_recovers_barrier_profile():
         assert os.path.isfile(os.path.join(tmp, "prof_barrier.csv"))
         assert os.path.isfile(os.path.join(tmp, "prof_barrier.png"))
         assert "barrier position r0" in stdout
+        assert "WARNING: dissipation" not in stdout
         assert max_err_pmf < 0.1, f"PMF error {max_err_pmf:.4f} >= 0.1 kcal/mol"
         assert max_err_U < 0.1, f"|G - U| error {max_err_U:.4f} >= 0.1 kcal/mol"
         assert res["barrier_found"] > 0.9, f"Expected barrier in >90% of bootstraps, got {res['barrier_found']:.2f}"
@@ -305,6 +306,7 @@ def test_no_bump_reports_no_barrier():
         assert max_err_pmf < 0.1, f"No-bump PMF error {max_err_pmf:.4f} >= 0.1 kcal/mol"
         assert res["barrier_found"] < 0.20, f"False-positive barrier rate {res['barrier_found']:.2f} >= 0.20"
         assert "a barrier peak was found in" in stdout
+        assert "WARNING: dissipation" not in stdout
 
 
 def test_fast_pull_dissipation_exceeds_kT():
@@ -327,7 +329,7 @@ def test_fast_pull_dissipation_exceeds_kT():
 
         assert res["dissipation"] > KT, f"Expected dissipation > kT ({KT:.3f}), got {res['dissipation']:.3f}"
         assert "mean dissipated work at the end" in stdout
-        assert "Jarzynski estimate is biased" in stdout
+        assert "WARNING: dissipation is above kT" in stdout
 
 
 def main():

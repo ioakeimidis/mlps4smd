@@ -110,8 +110,10 @@ def main():
         print(f"barrier position r0: {res['ts_pos_mean']:.2f} +/- {res['ts_pos_sd']:.2f} A")
     else:
         print("no barrier: the profile has no interior peak between the unbound end and the bound minimum")
-    print(f"mean dissipated work at the end: {res['dissipation']:.2f} kcal/mol "
-          f"(if this is much larger than ~kT=0.6, the Jarzynski estimate is biased: pull slower or run more)")
+    kT = KB * a.T
+    print(f"mean dissipated work at the end: {res['dissipation']:.2f} kcal/mol (kT = {kT:.2f} kcal/mol)")
+    if res['dissipation'] > kT:
+        print(f"WARNING: dissipation is above kT, so the Jarzynski estimate is biased: pull slower or run more")
     if N < 10:
         print("WARNING: fewer than 10 runs; the error bars are not reliable.")
     cols = [r0, res["G_mean"], res["G_sd"]] + ([res["water"]] if res["water"] is not None else [])
