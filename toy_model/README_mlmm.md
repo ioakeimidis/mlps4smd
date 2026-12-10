@@ -56,7 +56,9 @@ bash build_system.sh system_R10_080.pdb R10_080
 The cluster uses Slurm. `slurm_openmm_gpu.sh` asks for one GPU on partition `iqtc10_g1819.q` with QOS
 `iqtc10_g1819_g21`, loads `module load anaconda/2025.06` and activates the conda env `openmmml` (the same setup as
 your earlier ethanol_ani job). Nothing to activate by hand. If the partition is full (`squeue -p iqtc10_g1819.q`),
-change both after `sbatch`, e.g. `sbatch -p iqtc13_g1819.q --qos=iqtc13_g1819_g21 ...`. If the env with MACE has
+change both after `sbatch`, e.g. `sbatch -p iqtc13_g1819.q --qos=iqtc13_g1819_g21 ...`. All GPU partitions your account may use
+(iqtc10_g1819.q, iqtc13_g1819.q, iqtc10.q, iqtc09_gpu.q, qchem.q, fartor.q) are listed, with their QOS, as
+switched-off `##SBATCH` lines at the top of `slurm_openmm_gpu.sh`. If the env with MACE has
 another name, put `CONDA_ENV=thatname` in front of `sbatch`.
 
 ```bash

@@ -9,11 +9,40 @@
 #   sbatch -J pull_all --array=0-9 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml all \
 #          --snapshot eq_all/snap_SNAP.npz --out work_all_SNAP.csv --seed 1SNAP
 #
-# Partition and QOS follow a job that already ran on this cluster (the user's ethanol_ani test).
-# Other GPU partitions open to account g21: iqtc13_g1819.q, iqtc10.q, iqtc09_gpu.q; to use one, override
-# BOTH lines at submission, e.g.  sbatch -p iqtc13_g1819.q --qos=iqtc13_g1819_g21 ...
+# ---- GPU partition + QOS: exactly ONE pair active (lines starting '#SBATCH'); the others are switched off
+# ('##SBATCH' is ignored by Slurm). To switch: add a '#' to the active pair, remove one '#' from the pair you
+# want. Or leave the file alone and override at submission:  sbatch -p PARTITION --qos=QOS ...
+# Partitions and QOS are the ones account g21 may use (sacctmgr, 2026-12-10); GPU names from sinfo, some
+# truncated there ("..."); see them in full with  sinfo -p PARTITION -o "%P %N %50G".
+#
+# iqtc10_g1819.q : 6 nodes nodeg[11-16], GeForce RTX ..., no time limit. DEFAULT (used by the ethanol_ani job)
 #SBATCH --partition=iqtc10_g1819.q
 #SBATCH --qos=iqtc10_g1819_g21
+#
+# iqtc13_g1819.q : 2 nodes merry[01-02], GeForce RTX ..., no time limit
+##SBATCH --partition=iqtc13_g1819.q
+##SBATCH --qos=iqtc13_g1819_g21
+#
+# iqtc10.q       : 4 nodes nodeg[1-3,5], GeForce RTX ..., no time limit
+##SBATCH --partition=iqtc10.q
+##SBATCH --qos=iqtc10_g21
+#
+# iqtc09_gpu.q   : 1 node g9noder25o, GeForce RTX ..., no time limit
+##SBATCH --partition=iqtc09_gpu.q
+##SBATCH --qos=iqtc09_gpu
+#
+# qchem.q        : 1 node g9noder25, GeForce RTX ..., no time limit
+##SBATCH --partition=qchem.q
+##SBATCH --qos=normal
+#
+# fartor.q       : 2 nodes g18gpu01, g19gpu01, GeForce GTX 1070 (oldest GPU), 1-DAY LIMIT: also lower --time below
+##SBATCH --partition=fartor.q
+##SBATCH --qos=fartor
+#
+# Not open to account g21 (sinfo lists them, sacctmgr does not): g3gpu.q (Tesla K40m / P100), g4gpu.q
+# (RTX PRO 6000), g6gpu03.q (RTX 2080), g16gpu.q, iqtc09_g1112.q, iqtc13.q. g1819work.q is open to g21 but
+# not in sinfo output (no GPU info).
+# ---------------------------------------------------------------------------------------------------------
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
