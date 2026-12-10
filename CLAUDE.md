@@ -64,5 +64,15 @@ AM1-BCC/GAFF instead of RESP and hand-assigned vdW types; one-site methane with 
 - Mistakes already made and fixed in this project, so do not repeat them: the probe was first placed on the outside of the cup; the paper's cap was wrongly called irregular (it is regular, spacing ~3.0 A); a wrong line count for cap_builder.py (it is 50 lines); a 1.5 kcal/mol barrier was stated too exactly (SI says "up to 1.5" for the 5 A cup); an OpenMM script was written when the user asked for AmberTools.
 - Never put passwords, keys or personal data in this file or in commands. The pitch draft discloses that Claude helped write the scripts; keep that disclosure and check the hackathon's AI-use rules.
 
+## Decisions of 2026-12-10 (ML/MM step; user-confirmed)
+- Engine: OpenMM for both the force-field baseline and ML/MM (one script, toy_model/smd_openmm.py, flag --ml none|solute|all), reading the tleap prmtop. The sander scripts remain an optional cross-check.
+- One MLIP is enough: MACE-OFF23 small (--model; ani2x only as a fallback if MACE fails). SO3LR (the user wrote "SOL3R") has no openmm-ml interface; future work only.
+- ML regions, in this order: solute (acetonitrile + NH3), then all (everything except the methane cup; cup = uncharged LJ spheres). A fixed "nearby waters" region was rejected: waters exchange during the pull, which is the effect under study. --ml all is NOT built with createMixedSystem on the full MM system (that adds one exception per ML atom pair, ~10^7); see build_system() in smd_openmm.py.
+- Systems: R10_100 vs R10_080 (same cup, SI Table S6 gives both at 300 K: barrier 0.56 vs 0.27 kcal/mol). R5_100 has A0 = 1.09 A^2, outside the SI's own 2-10 A^2 rule, and the R5 rows of Table S5 look mis-typed (A0 = -dA); keep R5 for later.
+- Protocol: 10 pulls of 200 ps per system and mode, same speed for FF and ML. GPU queue: iqtc10g1819 (exact name unchecked; user edits the #$ -q line if wrong).
+- No local installs on the user's Mac. Verification happens through the `check` job on the HPC, whose output the user pastes back.
+- Collaboration: Claude and Antigravity work autonomously through GitHub issues and pull-request comments on ioakeimidis/mlps4smd; the user does not want to relay messages. The user runs jobs on the HPC and reports results.
+- Run instructions: toy_model/README_mlmm.md.
+
 ## Current task (set 2026-12-10)
 Read the paper and SI thoroughly, then reproduce the SMD protocol for the toy systems (acetonitrile + ammonia + one-site methane cup) with Amber force fields combined with MLIPs through openmm-ml, reusing the helpers in toy_model/. Process agreed with the user: (1) ask clarifying questions first, (2) after confirmation show a short plan of the files to be touched, (3) implement and verify. Questions still open, asked of the user and not yet answered: which MLIP first (ANI-2x is installed on the HPC; MACE-OFF is the preferred main model); ML region = acetonitrile + ammonia (+ a few waters) with cup and bulk water on the force field; CPU only or a confirmed GPU; pull length (paper 1 ns, ML runs probably 200 ps).
