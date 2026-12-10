@@ -40,7 +40,7 @@ If `git clone` asks for a password and fails, copy the folder from your Mac inst
 ## 1. Build the two systems (CPU node, a few minutes)
 
 ```bash
-qrsh -q iqtc09.q -pe smp 1               # interactive CPU session; NOT on portal03
+srun -p iqtc09.q -A g21 -n 1 --pty bash  # interactive CPU session (Slurm); NOT on portal03
 cd ~/mlps4smd/toy_model
 which tleap antechamber sqm              # all three must print a path (load AmberTools first if not)
 bash build_system.sh system_R10_100.pdb R10_100
@@ -53,14 +53,15 @@ Open one `system_solvated.pdb` in a viewer: cup of 18 spheres, acetonitrile at t
 
 ## 2. Check job on the GPU (about 10 minutes). Send me its output.
 
-First make sure the queue line in `qsub_openmm_gpu.sh` is right (`qconf -sql` lists queues; edit the
-`#$ -q` line; if `qconf -sc | grep -i gpu` shows a gpu resource, remove one `#` from the `##$ -l gpu=1` line).
+The cluster uses Slurm. `slurm_openmm_gpu.sh` asks for one GPU on partition `iqtc10_g1819.q` with account `g21`.
+If that partition is full (`squeue -p iqtc10_g1819.q` shows a long queue), add `-p iqtc13_g1819.q` (or `iqtc10.q`,
+`iqtc09_gpu.q`) right after `sbatch`; your account may use all of them.
 
 ```bash
 cd ~/mlps4smd/toy_model/build_R10_100
-qsub -N check ../qsub_openmm_gpu.sh check --prmtop system.prmtop --inpcrd system.inpcrd
-qstat                                    # wait until the job disappears
-cat check.o*                             # paste the whole output back to Claude
+sbatch -J check ../slurm_openmm_gpu.sh check --prmtop system.prmtop --inpcrd system.inpcrd
+squeue -u $USER                          # wait until the job disappears from the list
+cat check_*.out                          # paste the whole output back to Claude
 ```
 Expected: `platforms: ... CUDA`, `torch.cuda.is_available() = True`, then for each of `none`, `solute`, `all`
 an energy table, a speed in ns/day, a time per 200 ps pull, and `OK`. Any `FAILED` line: stop and send it.
@@ -78,12 +79,12 @@ python ../smd_openmm.py scan --prmtop system.prmtop --inpcrd system.inpcrd --pla
 for SYS in R10_100 R10_080; do
   cd ~/mlps4smd/toy_model/build_$SYS
   for ML in none solute all; do
-    qsub -N eq_${ML}_$SYS ../qsub_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd \
+    sbatch -J eq_${ML}_$SYS ../slurm_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd \
          --ml $ML --prod-ps 200 --nsnap 10 --discard-ps 20 --outdir eq_$ML
   done
 done
 ```
-Check when done (`cat eq_all_R10_100.o*`): 10 snapshot lines, N...N close to 7.0 A, T close to 300 K,
+Check when done (`cat eq_all_R10_100_*.out`): 10 snapshot lines, N...N close to 7.0 A, T close to 300 K,
 density near 1.0 g/cm3 for `none` and `solute` (for `all`, the ML water may settle at a somewhat different density;
 note the value). 1-3 waters within 3.4 A of the nitrile N is normal for the exposed system; fewer for the buried one.
 
@@ -93,7 +94,7 @@ note the value). 1-3 waters within 3.4 A of the nitrile N is normal for the expo
 for SYS in R10_100 R10_080; do
   cd ~/mlps4smd/toy_model/build_$SYS
   for ML in none solute all; do
-    qsub -N pull_${ML}_$SYS -t 1-10 ../qsub_openmm_gpu.sh pull --prmtop system.prmtop --ml $ML \
+    sbatch -J pull_${ML}_$SYS --array=0-9 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml $ML \
          --snapshot eq_$ML/snap_SNAP.npz --out work_${ML}_SNAP.csv --seed 1SNAP --ps 200
   done
 done
@@ -101,7 +102,9 @@ done
 Each task first prints `spring equilibrated at r0 = 7.00 A ...: N...N = 7.0xx A`, and ends with `wrote work_..._NN.csv: 227 rows, final work ... kcal/mol, largest |r - r0| ... A`.
 `largest |r - r0|` should be below about 0.1 A (the spring is stiff); much larger means something pulled apart.
 
-## 5. Analyse (any node, seconds)
+Start step 4 for a system and mode only after its step-3 job has finished (`squeue -u $USER`).
+
+## 5. Analyse (seconds; inside an interactive session: `srun -p iqtc09.q -A g21 -n 1 --pty bash`)
 
 ```bash
 cd ~/mlps4smd/toy_model/build_R10_100
