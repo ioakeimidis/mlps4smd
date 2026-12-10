@@ -1,0 +1,7 @@
+minimisation, all C and N atoms of the solute restrained (100 kcal/mol/A^2)
+ &cntrl
+  imin=1, maxcyc=5000, ncyc=2500,
+  ntb=1, cut=8.0,
+  ntr=1, restraint_wt=100.0, restraintmask='(:CH4,CCN,NH3)&(@C*,N*)',
+  ntpr=500,
+ /

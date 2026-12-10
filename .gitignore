@@ -1,0 +1,23 @@
+# copyrighted papers: keep locally, do not push
+references/*.pdf
+
+# simulation output
+*.nc
+*.mdcrd
+*.rst7
+*.rst
+*.dcd
+*.npz
+*.out
+*.mdinfo
+build_*/
+pull_*/
+eq*/
+work_test/
+work_*.csv
+work.dat*
+
+# python / OS
+__pycache__/
+*.pyc
+.DS_Store

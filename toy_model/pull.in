@@ -1,0 +1,15 @@
+steered MD: NH3 N pulled from 7.0 to 2.5 A (Jarzynski), binding site held by restraint
+ &cntrl
+  imin=0, irest=1, ntx=5, nstlim=1000000, dt=0.001,
+  ntc=2, ntf=2, cut=8.0, ntb=2, ntp=1, pres0=1.0, taup=2.0,
+  ntt=3, gamma_ln=6.0, ig=-1, temp0=300.0,
+  ntr=1, restraint_wt=100.0, restraintmask=':CH4,CCN',
+  ntpr=10000, ntwr=1000000,
+  jar=1,
+ /
+ &wt type='DUMPFREQ', istep1=1000 /
+ &wt type='END' /
+DISANG=dist.RST
+DUMPAVE=work.dat
+LISTIN=POUT
+LISTOUT=POUT
