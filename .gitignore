@@ -10,7 +10,12 @@ references/*.pdf
 *.npz
 *.out
 *.mdinfo
-build_*/
+# build folders: keep only the finished topology files (built 2026-12-10 with AmberTools 26)
+**/build_*/*
+!**/build_*/system.prmtop
+!**/build_*/system.inpcrd
+!**/build_*/system_solvated.pdb
+!**/build_*/leap.log
 pull_*/
 eq*/
 work_test/

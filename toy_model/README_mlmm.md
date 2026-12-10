@@ -37,19 +37,19 @@ cd toy_model
 If `git clone` asks for a password and fails, copy the folder from your Mac instead:
 `scp -r toy_model portal03:~/mlps4smd/` (run that on the Mac).
 
-## 1. Build the two systems (CPU node, a few minutes)
+## 1. The two systems are already built (nothing to do)
 
+`build_R10_100/` and `build_R10_080/` already contain `system.prmtop`, `system.inpcrd`, `system_solvated.pdb` and
+`leap.log`, built by Claude on 2026-12-10 with AmberTools 26 (conda-forge) using `build_system.sh`. Checked:
+tleap 0 errors / 0 warnings, total charge 0.000, 18 methanes (type CM, carbon, uncharged), acetonitrile and ammonia
+each net 0, N...N = 7.000 A, 1220 (R10_100) and 1224 (R10_080) TIP3P waters, 3688 and 3700 atoms.
+To rebuild them yourself (needs AmberTools; interactive CPU session, not on portal03):
 ```bash
-srun -p iqtc09.q -A g21 -n 1 --pty bash  # interactive CPU session (Slurm); NOT on portal03
+srun -p iqtc09.q -A g21 -n 1 --pty bash
 cd ~/mlps4smd/toy_model
-which tleap antechamber sqm              # all three must print a path (load AmberTools first if not)
 bash build_system.sh system_R10_100.pdb R10_100
 bash build_system.sh system_R10_080.pdb R10_080
-grep -i -E "warning|error" build_R10_100/leap.log
-grep -i "total.*charge\|unperturbed charge" build_R10_100/leap.log     # must be ~0
 ```
-Expected: each `build_TAG/` folder has `system.prmtop`, `system.inpcrd`, `system_solvated.pdb`.
-Open one `system_solvated.pdb` in a viewer: cup of 18 spheres, acetonitrile at the bottom, ammonia 7 A above, water box.
 
 ## 2. Check job on the GPU (about 10 minutes). Send me its output.
 
