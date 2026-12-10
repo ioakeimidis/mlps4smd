@@ -51,13 +51,14 @@
 #SBATCH --time=2-00:00:00
 #SBATCH --output=%x_%j.out
 
-set -e
 # conda setup as in the user's working ethanol_ani job
+# Enable set -e after sourcing /etc/profile and conda hooks so benign non-zero tests inside them cannot abort the job.
 . /etc/profile
-module load anaconda/2025.06
-source "$(conda info --base)/etc/profile.d/conda.sh"
+module load anaconda/2025.06 || { echo "ERROR: cannot load module anaconda/2025.06" >&2; exit 1; }
+source "$(conda info --base)/etc/profile.d/conda.sh" || { echo "ERROR: cannot source conda.sh" >&2; exit 1; }
 CONDA_ENV=${CONDA_ENV:-openmmml-mace}   # clone of openmmml + pip mace-torch 0.3.4 (2026-12-10)
 conda activate "$CONDA_ENV" || { echo "ERROR: cannot activate conda env $CONDA_ENV" >&2; exit 1; }
+set -e
 PY="$CONDA_PREFIX/bin/python"   # full path: PATH ordering is unreliable with the anaconda module
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 export PYTHONUNBUFFERED=1      # progress lines reach the log at once (and survive a crash)

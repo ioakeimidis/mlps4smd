@@ -31,11 +31,11 @@ All commands below are typed on the cluster. Lines starting with `#` are comment
 ```bash
 cd ~                                     # or wherever you keep projects
 git clone https://github.com/ioakeimidis/mlps4smd.git     # private repo: needs your GitHub login or a token
-cd mlps4smd && git checkout claude/mlmm-smd               # until the pull request is merged; then use main
-cd toy_model
+cd mlps4smd/toy_model                    # stays on main (has slurm_openmm_gpu.sh and the built systems)
 ```
-If `git clone` asks for a password and fails, copy the folder from your Mac instead:
-`scp -r toy_model portal03:~/mlps4smd/` (run that on the Mac).
+If you already cloned earlier, update with `cd ~/mlps4smd && git checkout main && git pull`.
+If `git clone` asks for a password and fails, copy the folder from your Mac instead (run both on the Mac):
+`ssh portal03 mkdir -p ~/mlps4smd && scp -r toy_model portal03:~/mlps4smd/`
 
 ## 1. The two systems are already built (nothing to do)
 
@@ -63,7 +63,10 @@ switched-off `##SBATCH` lines at the top of `slurm_openmm_gpu.sh`. To use anothe
 Measured by the check job on 2026-12-10 (R10_100, MACE-OFF23 small, RTX 3090): `--ml solute` 6.1 ns/day
 (one 200 ps pull about 0.8 h), `--ml all` 0.42 ns/day at 0.5 fs (one 200 ps pull about 11 h; the step-3
 equilibration about 12 h). `--ml none` takes minutes. The check also compares the ML forces with a finite
-difference of the ML energy and must print `force check PASSED` for both ML modes before any real run.
+difference of the ML energy and must print `force check PASSED` for both ML modes before any real run. Run that force check with `--steps 0 --precision double`: in
+float32 the `all` total (about 1.2 million kJ/mol) is rounded too coarsely for a finite difference and the check fails
+falsely (seen 2026-12-11: diffs 104-171 in float32, 21-47 in float64, same forces to 0.1 kJ/mol/nm in both). The
+remaining 3-5 % is finite-difference truncation at the strained tleap geometry (same in both modes). MD uses float32.
 
 ```bash
 cd ~/mlps4smd/toy_model/build_R10_100
@@ -73,12 +76,18 @@ cat check_*.out                          # paste the whole output back to Claude
 ```
 Expected: `platforms: ... CUDA`, `torch.cuda.is_available() = True`, then for each of `none`, `solute`, `all`
 an energy table, a speed in ns/day, a time per 200 ps pull, and `OK`. Any `FAILED` line: stop and send it.
-If the compute node has no internet, the MACE model download fails: run the same `check` once on portal03 with
-`--platform CPU --modes solute --steps 0` (seconds, energies only) to download it into ~/.cache, then resubmit.
-
-Optional, cheap (CPU, seconds) - gas-phase H-bond strength of each Hamiltonian:
+If the compute node has no internet, the MACE model download fails: run this once on `portal03` (seconds,
+energies only) to download the weights into `~/.cache`, then resubmit the `sbatch` job above:
 ```bash
-python ../smd_openmm.py scan --prmtop system.prmtop --inpcrd system.inpcrd --platform CPU
+. /etc/profile; module load anaconda/2025.06
+source "$(conda info --base)/etc/profile.d/conda.sh" && conda activate openmmml-mace
+cd ~/mlps4smd/toy_model/build_R10_100
+"$CONDA_PREFIX/bin/python" ../smd_openmm.py check --prmtop system.prmtop --inpcrd system.inpcrd --platform CPU --modes solute --steps 0
+```
+
+Optional, cheap (CPU, seconds; after activating `openmmml-mace` as above) - gas-phase H-bond strength of each Hamiltonian:
+```bash
+"$CONDA_PREFIX/bin/python" ../smd_openmm.py scan --prmtop system.prmtop --inpcrd system.inpcrd --platform CPU
 ```
 
 ## 3. Equilibrate (one job per system and mode, six in total)
@@ -113,12 +122,12 @@ Each task first prints `spring equilibrated at r0 = 7.00 A ...: N...N = 7.0xx A`
 Start step 4 for a system and mode only after its step-3 job has finished (`squeue -u $USER`).
 
 ## 5. Analyse (seconds; inside an interactive session: `srun -p iqtc09.q --qos=iqtc09_g21 -n 1 --pty bash`,
-then `. /etc/profile; module load anaconda/2025.06; conda activate openmmml-mace`)
+then `. /etc/profile; module load anaconda/2025.06; source "$(conda info --base)/etc/profile.d/conda.sh"; conda activate openmmml-mace`)
 
 ```bash
 cd ~/mlps4smd/toy_model/build_R10_100
 for ML in none solute all; do
-  python ../jarzynski.py work_${ML}_*.csv --out profile_${ML} --label "R10_100 --ml $ML"
+  "$CONDA_PREFIX/bin/python" ../jarzynski.py work_${ML}_*.csv --out profile_${ML} --label "R10_100 --ml $ML"
 done
 ```
 Repeat in `build_R10_080`. Send back the printed lines and the `profile_*.png` files. What we look for:
