@@ -206,6 +206,35 @@ def energy_report(sim, system):
     return "\n".join(out)
 
 
+def fd_force_check(sim, system, atoms, h_nm=2e-3):
+    """Compare the ML forces with a central finite difference of the ML energy, for a few atoms.
+    Catches a broken gradient path (e.g. an op without an autograd kernel) that would make MD silently wrong."""
+    groups = {min(i, 31) for i, f in enumerate(system.getForces()) if f.__class__.__name__ == "Force"}
+    if not groups:
+        return "  force check: no ML force found", False
+    kj, nm_ = unit.kilojoule_per_mole, unit.nanometer
+    st = sim.context.getState(getPositions=True, getForces=True, groups=groups)
+    x0 = st.getPositions(asNumpy=True).value_in_unit(nm_)
+    F = st.getForces(asNumpy=True).value_in_unit(kj / nm_)
+    def energy(x):
+        sim.context.setPositions(unit.Quantity(x, nm_))
+        return sim.context.getState(getEnergy=True, groups=groups).getPotentialEnergy().value_in_unit(kj)
+    lines, ok = ["  force check (ML force vs finite difference, kJ/mol/nm):"], True
+    for name, k in atoms:
+        fd = np.zeros(3)
+        for d in range(3):
+            xp = x0.copy(); xp[k, d] += h_nm
+            xm = x0.copy(); xm[k, d] -= h_nm
+            fd[d] = -(energy(xp) - energy(xm)) / (2 * h_nm)
+        diff = float(np.linalg.norm(F[k] - fd)); size = float(np.linalg.norm(fd))
+        good = diff <= max(0.10 * size, 50.0)          # loose: float32 noise; a broken gradient is off by ~100%
+        ok &= good
+        lines.append(f"    {name:12s} |F| {np.linalg.norm(F[k]):9.1f}  |F_fd| {size:9.1f}  |diff| {diff:8.1f}  {'ok' if good else 'MISMATCH'}")
+    sim.context.setPositions(unit.Quantity(x0, nm_))
+    lines.append("  force check " + ("PASSED" if ok else "FAILED: ML forces do not match the ML energy; do not run MD"))
+    return "\n".join(lines), ok
+
+
 def save_snapshot(path, st, a):
     np.savez(path,
              pos=st.getPositions(asNumpy=True).value_in_unit(unit.nanometer),
@@ -251,6 +280,11 @@ def cmd_check(a):
                 sim.context.setPeriodicBoxVectors(*crd.boxVectors)
             print(f"  platform {sim.context.getPlatform().getName()}")
             print("  energy by force at the tleap coordinates:\n" + energy_report(sim, system))
+            if mode != "none":
+                pick = [("nitrile N", int(ids["nitN"])), ("ammonia N", int(ids["ammN"]))]
+                if mode == "all":
+                    pick.append(("water O", int(ids["water_O"][0])))
+                print(fd_force_check(sim, system, pick)[0])
             if a.steps > 0:
                 sim.minimizeEnergy(maxIterations=200)
                 sim.context.setVelocitiesToTemperature(300 * unit.kelvin, 1)

@@ -47,7 +47,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=8G
+#SBATCH --mem=32G                     # 8G was killed (out of memory) with --ml all
 #SBATCH --time=2-00:00:00
 #SBATCH --output=%x_%j.out
 
@@ -56,10 +56,11 @@ set -e
 . /etc/profile
 module load anaconda/2025.06
 source "$(conda info --base)/etc/profile.d/conda.sh"
-CONDA_ENV=${CONDA_ENV:-openmmml}
+CONDA_ENV=${CONDA_ENV:-openmmml-mace}   # clone of openmmml + pip mace-torch 0.3.4 (2026-12-10)
 conda activate "$CONDA_ENV" || { echo "ERROR: cannot activate conda env $CONDA_ENV" >&2; exit 1; }
 PY="$CONDA_PREFIX/bin/python"   # full path: PATH ordering is unreliable with the anaconda module
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
+export PYTHONUNBUFFERED=1      # progress lines reach the log at once (and survive a crash)
 
 ARGS=("$@")
 if [ -n "$SLURM_ARRAY_TASK_ID" ]; then
