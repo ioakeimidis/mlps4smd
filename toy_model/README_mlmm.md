@@ -45,7 +45,7 @@ tleap 0 errors / 0 warnings, total charge 0.000, 18 methanes (type CM, carbon, u
 each net 0, N...N = 7.000 A, 1220 (R10_100) and 1224 (R10_080) TIP3P waters, 3688 and 3700 atoms.
 To rebuild them yourself (needs AmberTools; interactive CPU session, not on portal03):
 ```bash
-srun -p iqtc09.q -A g21 -n 1 --pty bash
+srun -p iqtc09.q --qos=iqtc09_g21 -n 1 --pty bash
 cd ~/mlps4smd/toy_model
 bash build_system.sh system_R10_100.pdb R10_100
 bash build_system.sh system_R10_080.pdb R10_080
@@ -53,9 +53,11 @@ bash build_system.sh system_R10_080.pdb R10_080
 
 ## 2. Check job on the GPU (about 10 minutes). Send me its output.
 
-The cluster uses Slurm. `slurm_openmm_gpu.sh` asks for one GPU on partition `iqtc10_g1819.q` with account `g21`.
-If that partition is full (`squeue -p iqtc10_g1819.q` shows a long queue), add `-p iqtc13_g1819.q` (or `iqtc10.q`,
-`iqtc09_gpu.q`) right after `sbatch`; your account may use all of them.
+The cluster uses Slurm. `slurm_openmm_gpu.sh` asks for one GPU on partition `iqtc10_g1819.q` with QOS
+`iqtc10_g1819_g21`, loads `module load anaconda/2025.06` and activates the conda env `openmmml` (the same setup as
+your earlier ethanol_ani job). Nothing to activate by hand. If the partition is full (`squeue -p iqtc10_g1819.q`),
+change both after `sbatch`, e.g. `sbatch -p iqtc13_g1819.q --qos=iqtc13_g1819_g21 ...`. If the env with MACE has
+another name, put `CONDA_ENV=thatname` in front of `sbatch`.
 
 ```bash
 cd ~/mlps4smd/toy_model/build_R10_100
@@ -104,7 +106,8 @@ Each task first prints `spring equilibrated at r0 = 7.00 A ...: N...N = 7.0xx A`
 
 Start step 4 for a system and mode only after its step-3 job has finished (`squeue -u $USER`).
 
-## 5. Analyse (seconds; inside an interactive session: `srun -p iqtc09.q -A g21 -n 1 --pty bash`)
+## 5. Analyse (seconds; inside an interactive session: `srun -p iqtc09.q --qos=iqtc09_g21 -n 1 --pty bash`,
+then `. /etc/profile; module load anaconda/2025.06; conda activate openmmml`)
 
 ```bash
 cd ~/mlps4smd/toy_model/build_R10_100
