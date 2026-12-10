@@ -48,7 +48,7 @@
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G                     # 8G was killed (out of memory) with --ml all
-#SBATCH --time=2-00:00:00
+#SBATCH --time=1-00:00:00             # QOS max wall time (2-00:00:00 was refused: QOSMaxWallDurationPerJobLimit)
 #SBATCH --output=%x_%j.out
 
 # conda setup as in the user's working ethanol_ani job
