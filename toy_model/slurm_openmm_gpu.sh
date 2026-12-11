@@ -62,6 +62,7 @@ set -e
 PY="$CONDA_PREFIX/bin/python"   # full path: PATH ordering is unreliable with the anaconda module
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 export PYTHONUNBUFFERED=1      # progress lines reach the log at once (and survive a crash)
+export PYTHONFAULTHANDLER=1    # on a segmentation fault, print the Python line that crashed
 
 ARGS=("$@")
 if [ -n "$SLURM_ARRAY_TASK_ID" ]; then
@@ -73,5 +74,7 @@ echo "host $(hostname); job $SLURM_JOB_ID; CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_D
 nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv 2>/dev/null || echo "nvidia-smi not found"
 SCRIPT_DIR=${SMD_DIR:-..}   # jobs run inside build_TAG/, the script is one level up
 echo "Using interpreter: $PY"
+# GPU memory every 30 s into gpumem_JOBID.log (to tell a GPU out-of-memory crash from other crashes)
+(nvidia-smi --query-gpu=timestamp,memory.used,memory.total --format=csv,noheader -l 30 > "gpumem_${SLURM_JOB_ID}.log" 2>/dev/null &)
 "$PY" "$SCRIPT_DIR/smd_openmm.py" "${ARGS[@]}"
 echo "finished $(date)"

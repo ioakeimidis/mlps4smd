@@ -385,6 +385,7 @@ def cmd_equil(a):
     # 2) switch to the production Hamiltonian (same as the pulls will use)
     a.ml = ml_wanted
     if a.ml != "none":
+        print(f"building the --ml {a.ml} system ...", flush=True)
         top, system, ids = build_system(a)
         add_position_restraint(system, ids["heavy_dry"], ref, "kr")
         system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 300 * unit.kelvin, 25))
@@ -395,7 +396,9 @@ def cmd_equil(a):
         sim.context.setPeriodicBoxVectors(*st.getPeriodicBoxVectors())
         sim.context.setPositions(st.getPositions())
         sim.context.setParameter("kr", 10 * K_PER_KCAL_A2)
+        print("ML context created; first ML energy ...", flush=True)
         e0 = sim.context.getState(getEnergy=True).getPotentialEnergy()
+        print(f"first ML energy {e0.value_in_unit(unit.kilocalorie_per_mole):.1f} kcal/mol; minimising ...", flush=True)
         sim.minimizeEnergy(maxIterations=a.ml_min_iter)            # relax bonds/water to the ML surface
         e1 = sim.context.getState(getEnergy=True).getPotentialEnergy()
         print(f"switched to --ml {a.ml} ({a.model}); minimised {e0.value_in_unit(unit.kilocalorie_per_mole):.1f} -> "
