@@ -35,7 +35,12 @@ cd mlps4smd/toy_model                    # stays on main (has slurm_openmm_gpu.s
 ```
 If you already cloned earlier, update with `cd ~/mlps4smd && git checkout main && git pull`.
 If `git clone` asks for a password and fails, copy the folder from your Mac instead (run both on the Mac):
-`ssh portal03 mkdir -p ~/mlps4smd && scp -r toy_model portal03:~/mlps4smd/`
+`ssh portal03 mkdir -p /g21people/YOURUSER/mlps4smd && scp -r toy_model portal03:/g21people/YOURUSER/mlps4smd/`
+
+**Paths on the cluster.** The project lives in `/g21people/$USER/mlps4smd`, not under `~` (`$HOME` is
+`/home/...`). Every cluster command below uses `$TM`; set it first in each new shell:
+`TM=/g21people/$USER/mlps4smd/toy_model`. On 2026-12-11 a `cd ~/mlps4smd/...` silently failed inside a
+submit loop and the jobs started in the wrong folder (FAILED after 4 s); loops now use `cd ... || break`.
 
 ## 1. The two systems are already built (nothing to do)
 
@@ -46,7 +51,7 @@ each net 0, N...N = 7.000 A, 1220 (R10_100) and 1224 (R10_080) TIP3P waters, 368
 To rebuild them yourself (needs AmberTools; interactive CPU session, not on portal03):
 ```bash
 srun -p iqtc09.q --qos=iqtc09_g21 -n 1 --pty bash
-cd ~/mlps4smd/toy_model
+cd $TM
 bash build_system.sh system_R10_100.pdb R10_100
 bash build_system.sh system_R10_080.pdb R10_080
 ```
@@ -69,7 +74,7 @@ falsely (seen 2026-12-11: diffs 104-171 in float32, 21-47 in float64, same force
 remaining 3-5 % is finite-difference truncation at the strained tleap geometry (same in both modes). MD uses float32.
 
 ```bash
-cd ~/mlps4smd/toy_model/build_R10_100
+cd $TM/build_R10_100
 sbatch -J check ../slurm_openmm_gpu.sh check --prmtop system.prmtop --inpcrd system.inpcrd
 squeue -u $USER                          # wait until the job disappears from the list
 cat check_*.out                          # paste the whole output back to Claude
@@ -81,7 +86,7 @@ energies only) to download the weights into `~/.cache`, then resubmit the `sbatc
 ```bash
 . /etc/profile; module load anaconda/2025.06
 source "$(conda info --base)/etc/profile.d/conda.sh" && conda activate openmmml-mace
-cd ~/mlps4smd/toy_model/build_R10_100
+cd $TM/build_R10_100
 "$CONDA_PREFIX/bin/python" ../smd_openmm.py check --prmtop system.prmtop --inpcrd system.inpcrd --platform CPU --modes solute --steps 0
 ```
 
@@ -94,7 +99,7 @@ Optional, cheap (CPU, seconds; after activating `openmmml-mace` as above) - gas-
 
 ```bash
 for SYS in R10_100 R10_080; do
-  cd ~/mlps4smd/toy_model/build_$SYS
+  cd $TM/build_$SYS || break
   for ML in none solute all; do
     sbatch -J eq_${ML}_$SYS ../slurm_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd \
          --ml $ML --prod-ps 200 --nsnap 10 --discard-ps 20 --outdir eq_$ML
@@ -109,7 +114,7 @@ note the value). 1-3 waters within 3.4 A of the nitrile N is normal for the expo
 
 ```bash
 for SYS in R10_100 R10_080; do
-  cd ~/mlps4smd/toy_model/build_$SYS
+  cd $TM/build_$SYS || break
   for ML in none solute all; do
     sbatch -J pull_${ML}_$SYS --array=0-9 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml $ML \
          --snapshot eq_$ML/snap_SNAP.npz --out work_${ML}_SNAP.csv --seed 1SNAP --ps 200
@@ -125,7 +130,7 @@ Start step 4 for a system and mode only after its step-3 job has finished (`sque
 then `. /etc/profile; module load anaconda/2025.06; source "$(conda info --base)/etc/profile.d/conda.sh"; conda activate openmmml-mace`)
 
 ```bash
-cd ~/mlps4smd/toy_model/build_R10_100
+cd $TM/build_R10_100
 for ML in none solute all; do
   "$CONDA_PREFIX/bin/python" ../jarzynski.py work_${ML}_*.csv --out profile_${ML} --label "R10_100 --ml $ML"
 done
