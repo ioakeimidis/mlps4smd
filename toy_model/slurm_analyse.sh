@@ -1,0 +1,37 @@
+#!/bin/bash
+# Jarzynski analysis of all finished pulls (CPU, about a minute), plus the gas-phase NH3...NCCH3 scan.
+# Run from toy_model/:   sbatch slurm_analyse.sh            (modes none and solute)
+#                        sbatch slurm_analyse.sh none solute all
+# Output: analyse_JOBID.out here; profile_MODE.* in each build_R10_*/ folder.
+#SBATCH -J analyse
+#SBATCH --partition=iqtc09.q
+#SBATCH --qos=iqtc09_g21
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=4G
+#SBATCH --time=00:30:00
+#SBATCH --output=%x_%j.out
+
+. /etc/profile
+module load anaconda/2025.06 || exit 1
+source "$(conda info --base)/etc/profile.d/conda.sh" || exit 1
+conda activate "${CONDA_ENV:-openmmml-mace}" || exit 1
+PY="$CONDA_PREFIX/bin/python"
+export PYTHONUNBUFFERED=1
+TOP=${SLURM_SUBMIT_DIR:-$PWD}
+MODES=("$@"); [ ${#MODES[@]} -eq 0 ] && MODES=(none solute)
+
+for SYS in R10_100 R10_080; do
+  cd "$TOP/build_$SYS" || continue
+  for ML in "${MODES[@]}"; do
+    n=$(ls work_${ML}_[0-9][0-9].csv 2>/dev/null | wc -l)
+    echo; echo "################ $SYS --ml $ML: $n work files"
+    [ "$n" -gt 0 ] || continue
+    "$PY" ../jarzynski.py work_${ML}_[0-9][0-9].csv --out profile_${ML} --label "$SYS --ml $ML"
+  done
+done
+
+echo; echo "################ gas-phase scan (force field vs MACE-OFF23 small, CPU)"
+cd "$TOP/build_R10_100" && "$PY" ../smd_openmm.py scan --prmtop system.prmtop --inpcrd system.inpcrd --platform CPU \
+  || echo "scan failed (does not affect the analysis above)"
+echo "finished $(date)"
