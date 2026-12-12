@@ -41,5 +41,20 @@ numerically: its coordinates reached about 10^4-10^8 Å.
 For comparison, the paper (note 20) gives MP2 HCN…NH3 at about −1.7 kcal/mol, BSSE-corrected; that is a
 different, smaller pair.
 
-## Pending
-Round 4, corrected cup, `nonect200` vs `solutect200`: 20 × 200 ps pulls each, submitted 2026-12-12.
+## Round 4: corrected cup, force field vs MACE on the hydrogen bond (`nonect200` vs `solutect200`; 2026-12-13)
+Each mode has 20 pulls of 200 ps. `none` starts from the `eq_ct1ns` snapshots; `solute` from its own 1 ns
+equilibration, `eq_solute_ct1ns`, whose cup is also intact (nn 3.06-3.07 Å).
+
+| system, mode | barrier found | barrier height (all samples) | where found | position (Å) | bound min | end (2.5 Å) | dissipation |
+|---|---|---|---|---|---|---|---|
+| R10_100 none | 100% | 0.36 ± 0.06 | 0.36 | 3.85 ± 0.07 | +0.23 | 11.84 | 0.39 |
+| R10_100 solute | 88% | 0.36 ± 0.29 | 0.42 | 5.48 ± 0.26 | −0.02 | 9.32 | 0.52 |
+| R10_080 none | 90% | 0.42 ± 0.15 | 0.47 | 4.76 ± 0.27 | −0.21 | 12.02 | 0.35 |
+| R10_080 solute | 68% | 0.80 ± 0.57 | 1.18 | 5.58 ± 0.25 | −0.98 | 5.53 | 0.33 |
+
+Readings (Claude, 2026-12-13):
+- **MACE deepens the bound state.** It goes down by 0.25 kcal/mol (R10_100) and 0.77 (R10_080), the same direction as the gas-phase scan (−3.35 vs −2.10 at 3.2 Å).
+- **The barrier heights are not distinguishable with 20 pulls.** In solute mode the uncertainty is ±0.3 to ±0.6.
+- **The barrier moves outward with MACE,** to about 5.5 Å in both systems. A possible reason, NOT tested: MACE's NH3…NCCH3 attraction vanishes beyond about 5 Å, while the force field still attracts out to 6-8 Å.
+- **MACE is much softer at short range.** At 2.5 Å the free energy is 9.3 vs 11.8 and 5.5 vs 12.0; the gas phase gives 6.4 vs 9.7 at 2.6 Å.
+- **Protocol bias.** For `none` with the same snapshots, 200 ps pulls give bound +0.23 / barrier 0.36 (R10_100), while 1 ns gives +0.54 / 0.20. Finite-sampling bias at 200 ps is therefore about 0.3 kcal/mol in absolute values. none vs solute is compared at the same speed; compare only differences.
