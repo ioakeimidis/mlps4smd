@@ -45,17 +45,8 @@ AM1-BCC/GAFF instead of RESP and hand-assigned vdW types; one-site methane with 
 - A separate server "felicia" holds /alexandria1/xexterns/<user>/hackathon (with the three cap/place scripts) and a subfolder smd/ with 14 files; tleap/sander/antechamber were not found on its default PATH, cores and GPU unchecked.
 - Timing (all UNMEASURED guesses, about 3x uncertain): serial sander perhaps 1-4 ns/day for the ~3,000-5,000-atom box; one 1 ns pull perhaps 12-48 h on one core; 20 pulls of one system 240-960 core-hours. Measure first: wall time at the end of work_test/pull.out times 2500 = one full pull. If time is short use 200 ps pulls and ~10 repeats per system, and compare ML and force-field runs only at the same pulling speed.
 
-## ML/MM plan (later, only after the force-field baseline shows the pattern: barrier when buried, none when exposed)
-- ML region: acetonitrile, ammonia and about 6-10 nearby waters (number undecided). The methane cup and bulk water stay on the force field (the one-site methane is not a molecule the ML models know; explicit CH4 hydrogens clash at 3 A spacing). Waters crossing the ML/MM boundary are the main artefact risk; optional all-ML control: acetonitrile, NH3 and about 30-50 waters, no cup.
-- Models: MACE-OFF small (main), ANI-2x (baseline, least accurate in recent benchmarks), AIMNet2 optional; UMA/OrbMol only for re-scoring saved snapshots (needs a GPU). All ML-region atoms are neutral C/H/N/O, so ANI-2x and MACE-OFF cover them. Do a gas-phase NH3...acetonitrile (+1-2 waters) distance scan against a QM reference first. Nothing here has been run.
-
-## Next steps, in order
-1. Put the bundle in one working folder on the HPC compute node (qrsh). Check which tleap antechamber sqm sander.
-2. bash build_system.sh system_R10_100.pdb R10_100; copy system.prmtop, system.inpcrd, system_solvated.pdb up one level; read leap.log for warnings and a total charge near 0; look at system_solvated.pdb in a viewer.
-3. STOP_AFTER=heat2 bash run_equil.sh; then grep TEMP and Density in heat2.out (about 300 K and about 1 g/cm3).
-4. bash run_work_test.sh heat2.rst7; settle open question 1; fix dump2csv.py to match.
-5. Full equilibration as a batch job, then qsub qsub_pull.sh (consider shortened pulls), then dump2csv.py and jarzynski.py. Repeat for R5_100 and R10_080.
-6. Compare the pattern and the barrier position with the SI targets. Report the percentage of bootstraps with a peak and the dissipation, not just one curve.
+## ML/MM plan and next steps
+Superseded by the decisions and status below (the sander route and the "nearby waters" ML region were dropped on 2026-12-10). Read "Where we are" at the end of this file first.
 
 ## How to work with this user
 - They are new to running code on a cluster and to ML. Give literal, step-by-step instructions (what to type, where, expected output). Keep explanations short, plain, mostly prose, few bullets.
@@ -63,6 +54,9 @@ AM1-BCC/GAFF instead of RESP and hand-assigned vdW types; one-site methane with 
 - They want to run things themselves with guidance. Offer checks they can run instead of asking them to trust you.
 - Before telling them an expected output or a line count, run it. Verify numbers, geometry and artifact ids by code or against the SI.
 - Mistakes already made and fixed in this project, so do not repeat them: the probe was first placed on the outside of the cup; the paper's cap was wrongly called irregular (it is regular, spacing ~3.0 A); a wrong line count for cap_builder.py (it is 50 lines); a 1.5 kcal/mol barrier was stated too exactly (SI says "up to 1.5" for the 5 A cup); an OpenMM script was written when the user asked for AmberTools.
+- They prefer batch jobs to interactive sessions and login-node commands: wrap every step in an sbatch job (slurm_openmm_gpu.sh, slurm_analyse.sh, test_resume.sh).
+- Always give full cluster paths (TM=/g21people/<user>/mlps4smd/toy_model) and say exactly which files to scp from the Mac and WHEN: copying a new smd_openmm.py while jobs from older snapshots are queued can break them. Typical copy: cd ~/mlps4smd && git pull && scp toy_model/<files> <user>@portal03:/g21people/<user>/mlps4smd/toy_model/
+- Give one-line commands; multi-line commands get split when pasted.
 - Never put passwords, keys or personal data in this file or in commands. The pitch draft discloses that Claude helped write the scripts; keep that disclosure and check the hackathon's AI-use rules.
 
 ## Decisions of 2026-12-10 (ML/MM step; user-confirmed)
@@ -91,4 +85,13 @@ AM1-BCC/GAFF instead of RESP and hand-assigned vdW types; one-site methane with 
 Reproduce the SMD protocol for the toy systems with Amber force fields plus MLIPs through openmm-ml. Status at the end of 2026-12-10:
 - DONE (merged to main, PRs #1, #6, #7): smd_openmm.py with --ml none|solute|all (MACE-OFF23 small), check/scan/equil/pull stages; slurm_openmm_gpu.sh (replaced the Grid Engine qsub_openmm_gpu.sh); README_mlmm.md (HPC commands, step by step); test_smd_1d.py (independent 1D Langevin test of the pull bookkeeping + jarzynski.py; numpy/scipy/matplotlib, no OpenMM; ~11 s, all pass).
 - Bugs found in review and fixed before any run: no spring pre-equilibration before the pull (start ensemble violated Jarzynski); spring centre moved every 100 steps (8.6 kcal/mol of fake free energy on a flat 1D profile, #5; now every 2 fs); jarzynski.py took the global minimum as the bound state, missing every barrier when dG_bound > 0 as in SI Table S6 (#4).
-- NOT RUN on OpenMM/openmm-ml/CUDA yet. Next: the user follows README_mlmm.md steps 0-2 (build R10_100 and R10_080, then the `check` job on the GPU queue) and pastes the output. Expect to adjust the queue line, conda activation and possibly the MACE model download (no internet on compute nodes).
+- (Status of 2026-12-10, superseded: everything has since run on the HPC; see "Where we are" below.)
+
+## Where we are (updated 2026-12-12; read this first when resuming)
+- Pipeline on the HPC works end to end: smd_openmm.py (check/scan/equil/pull), slurm_openmm_gpu.sh (GPU jobs, retries, checkpoints), slurm_analyse.sh (jarzynski + check_cup + gas-phase scan), test_resume.sh. Run guide: toy_model/README_mlmm.md, section 6 has the current protocol and commands.
+- Scope (user decision 2026-12-12): --ml none vs --ml solute; --ml all shelved; cup on the MLIP ruled out (issue #20).
+- Force-field baseline with the CORRECTED cup (--cup-lj ct, k=20) and the paper's protocol (work_ct1ns): partial reproduction of SI Table S6 (R10_100 bound state matches; barrier heights do not, order reversed). Numbers above under "Fix of 2026-12-12" and in docs/results.md.
+- RUNNING (submitted 2026-12-12): per system, 20 x 200 ps --ml none pulls from eq_ct1ns (work_nonect200) and a 1 ns --ml solute equilibration (eq_solute_ct1ns) followed by 20 x 200 ps --ml solute pulls (work_solutect200). When done: `sbatch slurm_analyse.sh ct1ns nonect200 solutect200` from toy_model/, user pastes the output.
+- Then: report none vs solute (same snapshots protocol, same speed), with the baseline caveats. Optional backup: RESP charges for CCN/NH3 (Antigravity asked in #29 for a verifiable route on the cluster) if the user wants the baseline closer to the paper.
+- All results live on the cluster (build_R10_*/work_*.csv, profile_*.csv/png, analyse_*.out); the analysis outputs pasted so far are copied into docs/results.md.
+
