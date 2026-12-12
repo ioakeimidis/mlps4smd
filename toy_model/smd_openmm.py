@@ -236,11 +236,12 @@ def fd_force_check(sim, system, atoms, h_nm=2e-3):
 
 
 def save_snapshot(path, st, a):
-    np.savez(path,
+    np.savez(path + ".tmp.npz",
              pos=st.getPositions(asNumpy=True).value_in_unit(unit.nanometer),
              vel=st.getVelocities(asNumpy=True).value_in_unit(unit.nanometer / unit.picosecond),
              box=st.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer),
              ml=a.ml, model=a.model if a.ml != "none" else "")
+    os.replace(path + ".tmp.npz", path)      # atomic: a crash never leaves a half-written snapshot
 
 
 # ------------------------------------------------------------------ stage: check
@@ -497,7 +498,7 @@ def cmd_pull(a):
     dt = (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
     # checkpoint next to the output; a rerun of the same command continues from it (e.g. after a GPU crash)
     chk_path = a.out + ".chk.npz"
-    chk_key = f"{os.path.abspath(a.snapshot)}|{a.ml}|{a.model}|{a.seed}|{a.ps}|{a.r_start}|{a.r_end}|{a.k}|{dt}|{a.update_fs}"
+    chk_key = f"{os.path.abspath(a.snapshot)}|{a.ml}|{a.model}|{a.seed}|{20.0 if a.quick else a.ps}|{a.record_dA}|{a.r_start}|{a.r_end}|{a.k}|{dt}|{a.update_fs}"
     chk = None
     if os.path.exists(chk_path):
         chk = np.load(chk_path)
