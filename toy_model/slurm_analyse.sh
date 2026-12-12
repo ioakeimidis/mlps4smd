@@ -1,5 +1,5 @@
 #!/bin/bash
-# Jarzynski analysis of all finished pulls (about a minute; a GPU node only because CPU nodes cannot see the folder), plus the gas-phase NH3...NCCH3 scan.
+# Jarzynski analysis of all finished pulls, the cup-shape check (about a minute; a GPU node only because CPU nodes cannot see the folder), plus the gas-phase NH3...NCCH3 scan.
 # Run from toy_model/:   sbatch slurm_analyse.sh            (modes none and solute)
 #                        sbatch slurm_analyse.sh none solute all
 # Output: analyse_JOBID.out here; profile_MODE.* in each build_R10_*/ folder.
@@ -32,6 +32,9 @@ for SYS in R10_100 R10_080; do
     "$PY" ../jarzynski.py work_${ML}_[0-9][0-9].csv --out profile_${ML} --label "$SYS --ml $ML"
   done
 done
+
+echo; echo "################ cup shape in every equilibration (check_cup.py, issue #29)"
+cd "$TOP" && "$PY" check_cup.py || echo "check_cup failed"
 
 echo; echo "################ gas-phase scan (force field vs MACE-OFF23 small, CPU)"
 cd "$TOP/build_R10_100" && "$PY" ../smd_openmm.py scan --prmtop system.prmtop --inpcrd system.inpcrd --platform CPU \
