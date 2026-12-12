@@ -1,11 +1,13 @@
 #!/bin/bash
-# Jarzynski analysis of all finished pulls (CPU, about a minute), plus the gas-phase NH3...NCCH3 scan.
+# Jarzynski analysis of all finished pulls (about a minute; a GPU node only because CPU nodes cannot see the folder), plus the gas-phase NH3...NCCH3 scan.
 # Run from toy_model/:   sbatch slurm_analyse.sh            (modes none and solute)
 #                        sbatch slurm_analyse.sh none solute all
 # Output: analyse_JOBID.out here; profile_MODE.* in each build_R10_*/ folder.
 #SBATCH -J analyse
-#SBATCH --partition=iqtc09.q
-#SBATCH --qos=iqtc09_g21
+# iqtc09.q nodes do not mount /g1819work-3 (where /g21people lives): a job there failed at once with exit 0:53.
+#SBATCH --partition=iqtc10_g1819.q
+#SBATCH --qos=iqtc10_g1819_g21
+#SBATCH --gres=gpu:1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=4G
