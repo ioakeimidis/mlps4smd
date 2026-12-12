@@ -63,6 +63,7 @@ PY="$CONDA_PREFIX/bin/python"   # full path: PATH ordering is unreliable with th
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 export PYTHONUNBUFFERED=1      # progress lines reach the log at once (and survive a crash)
 export PYTHONFAULTHANDLER=1    # on a segmentation fault, print the Python line that crashed
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True   # less GPU memory fragmentation (MACE on ~3700 atoms uses ~23 of 24 GB)
 
 ARGS=("$@")
 if [ -n "$SLURM_ARRAY_TASK_ID" ]; then
@@ -76,5 +77,15 @@ SCRIPT_DIR=${SMD_DIR:-..}   # jobs run inside build_TAG/, the script is one leve
 echo "Using interpreter: $PY"
 # GPU memory every 30 s into gpumem_JOBID.log (to tell a GPU out-of-memory crash from other crashes)
 (nvidia-smi --query-gpu=timestamp,memory.used,memory.total --format=csv,noheader -l 30 > "gpumem_${SLURM_JOB_ID}.log" 2>/dev/null &)
-"$PY" "$SCRIPT_DIR/smd_openmm.py" "${ARGS[@]}"
+# Up to 3 attempts if the program is killed by a signal (segfault 139, OOM kill 137): pulls continue from
+# their checkpoint, equilibrations from their last snapshot (--resume). Ordinary errors (exit 1) are not retried.
+STAGE=${ARGS[0]}
+for ATTEMPT in 1 2 3; do
+  EXTRA=()
+  if [ "$ATTEMPT" -gt 1 ] && [ "$STAGE" = equil ]; then EXTRA=(--resume); fi
+  "$PY" "$SCRIPT_DIR/smd_openmm.py" "${ARGS[@]}" "${EXTRA[@]}" && RC=0 || RC=$?
+  if [ "$RC" -eq 0 ] || [ "$RC" -lt 128 ]; then break; fi
+  echo "attempt $ATTEMPT ended with signal exit code $RC at $(date); retrying"
+done
+[ "$RC" -eq 0 ] || { echo "failed with exit code $RC"; exit "$RC"; }
 echo "finished $(date)"

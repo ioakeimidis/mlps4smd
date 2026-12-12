@@ -342,11 +342,28 @@ def cmd_scan(a):
 
 
 # ------------------------------------------------------------------ stage: equil
+def _done_snapshots(a):
+    """Snapshots already in a.outdir, in order, made with the same --ml and --model."""
+    done = []
+    for s in range(a.nsnap):
+        f = os.path.join(a.outdir, f"snap_{s:02d}.npz")
+        if not os.path.exists(f):
+            break
+        z = np.load(f)
+        if str(z["ml"]) != a.ml or (a.ml != "none" and str(z["model"]) != a.model):
+            break
+        done.append(f)
+    return done
+
+
 def cmd_equil(a):
     os.makedirs(a.outdir, exist_ok=True)
     crd = app.AmberInpcrdFile(a.inpcrd)
     ref = np.array(crd.positions.value_in_unit(unit.nanometer))
     plat, props = make_platform(a)
+    done = _done_snapshots(a) if a.resume else []
+    if done:
+        return _equil_production(a, ref, plat, props, resume_from=done)
 
     # 1) minimise and heat with the force field (cheap; same for every --ml mode)
     ml_wanted = a.ml
@@ -381,9 +398,31 @@ def cmd_equil(a):
     st = sim.context.getState(getPositions=True, getVelocities=True, enforcePeriodicBox=False)
     L = box_lengths_nm(st)
     print(f"heated with the force field: box {10*L[0]:.1f} x {10*L[1]:.1f} x {10*L[2]:.1f} A", flush=True)
+    a.ml = ml_wanted
+    return _equil_production(a, ref, plat, props, heated=(sim, system, ids, integ, st, dt))
+
+
+def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
+    """Switch to the production Hamiltonian (or rebuild it on resume) and write the snapshots."""
+    if resume_from:
+        top, system, ids = build_system(a)
+        add_position_restraint(system, ids["heavy_dry"], ref, "kr")
+        system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 300 * unit.kelvin, 25))
+        dt = 0.002 if a.ml == "none" else (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
+        integ = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
+        integ.setRandomNumberSeed(a.seed + 100 + len(resume_from))
+        sim = app.Simulation(top.topology, system, integ, plat, props)
+        z = np.load(resume_from[-1])
+        sim.context.setPeriodicBoxVectors(*z["box"])
+        sim.context.setPositions(z["pos"])
+        sim.context.setVelocities(z["vel"])
+        sim.context.setParameter("kr", 10 * K_PER_KCAL_A2)
+        print(f"resuming --ml {a.ml} production after {resume_from[-1]} ({len(resume_from)} snapshots kept)", flush=True)
+        start = len(resume_from)
+        return _equil_snapshots(a, sim, system, ids, dt, start)
+    sim, system, ids, integ, st, dt = heated
 
     # 2) switch to the production Hamiltonian (same as the pulls will use)
-    a.ml = ml_wanted
     if a.ml != "none":
         print(f"building the --ml {a.ml} system ...", flush=True)
         top, system, ids = build_system(a)
@@ -407,14 +446,19 @@ def cmd_equil(a):
     else:
         sim.context.setParameter("kr", 10 * K_PER_KCAL_A2)
 
+    return _equil_snapshots(a, sim, system, ids, dt, 0)
+
+
+def _equil_snapshots(a, sim, system, ids, dt, start):
     # 3) production with C and N restrained (10 kcal/mol/A^2), evenly spaced snapshots
     prod_ps = 10.0 if a.quick else a.prod_ps
     discard_ps = 1.0 if a.quick else a.discard_ps
     nsnap = a.nsnap
     t0 = time.time(); steps_done = 0
-    k = int(round(discard_ps / dt)); sim.step(k); steps_done += k
+    if start == 0:
+        k = int(round(discard_ps / dt)); sim.step(k); steps_done += k
     per = int(round(prod_ps / nsnap / dt))
-    for s in range(nsnap):
+    for s in range(start, nsnap):
         sim.step(per); steps_done += per
         st = sim.context.getState(getPositions=True, getVelocities=True, getEnergy=True)
         save_snapshot(os.path.join(a.outdir, f"snap_{s:02d}.npz"), st, a)
@@ -451,8 +495,16 @@ def cmd_pull(a):
 
     plat, props = make_platform(a)
     dt = (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
+    # checkpoint next to the output; a rerun of the same command continues from it (e.g. after a GPU crash)
+    chk_path = a.out + ".chk.npz"
+    chk_key = f"{os.path.abspath(a.snapshot)}|{a.ml}|{a.model}|{a.seed}|{a.ps}|{a.r_start}|{a.r_end}|{a.k}|{dt}|{a.update_fs}"
+    chk = None
+    if os.path.exists(chk_path):
+        chk = np.load(chk_path)
+        if str(chk["key"]) != chk_key:
+            sys.exit(f"{chk_path} belongs to a different pull (settings differ); delete it to start afresh")
     integ = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
-    integ.setRandomNumberSeed(a.seed)
+    integ.setRandomNumberSeed(a.seed + (int(chk["c"]) if chk is not None else 0))
     sim = app.Simulation(top.topology, system, integ, plat, props)
     sim.context.setPeriodicBoxVectors(*box)
     sim.context.setPositions(pos)
@@ -475,19 +527,33 @@ def cmd_pull(a):
     ramp_ps, hold_ps = (0.2, 0.5) if a.quick else (a.ramp_ps, a.hold_ps)
     n_ramp = 50
     per = max(1, int(round(ramp_ps / dt / n_ramp)))
-    for i in range(n_ramp):
-        sim.context.setParameter("ksmd", k * (i + 1) / n_ramp)
-        sim.step(per)
-    sim.step(int(round(hold_ps / dt)))
-    st = sim.context.getState(getPositions=True)
-    x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer)
-    print(f"spring equilibrated at r0 = {a.r_start:.2f} A for {ramp_ps}+{hold_ps} ps: "
-          f"N...N = {10*nn_distance_nm(x, ids, box_lengths_nm(st)):.3f} A", flush=True)
+    if chk is None:
+        for i in range(n_ramp):
+            sim.context.setParameter("ksmd", k * (i + 1) / n_ramp)
+            sim.step(per)
+        sim.step(int(round(hold_ps / dt)))
+        st = sim.context.getState(getPositions=True)
+        x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer)
+        print(f"spring equilibrated at r0 = {a.r_start:.2f} A for {ramp_ps}+{hold_ps} ps: "
+              f"N...N = {10*nn_distance_nm(x, ids, box_lengths_nm(st)):.3f} A", flush=True)
 
     W = 0.0                                       # kJ/mol
     rows = []
     t0 = time.time()
-    for c in range(nchunks):
+    c_start = 0
+    chk_every = max(1, int(round(a.chk_ps / (chunk * dt))))
+    if chk is not None:                           # resume: state, work and rows exactly as at chunk c_start
+        sim.context.setState(mm.XmlSerializer.deserialize(str(chk["state"])))
+        c_start, W, rows = int(chk["c"]), float(chk["W"]), [tuple(r) for r in chk["rows"]]
+        print(f"resumed from {chk_path} at chunk {c_start}/{nchunks} (r0 = "
+              f"{a.r_start + (a.r_end - a.r_start) * c_start / nchunks:.3f} A, W = {W/KJ_PER_KCAL:.2f} kcal/mol)", flush=True)
+    for c in range(c_start, nchunks):
+        if c > c_start and c % chk_every == 0:
+            stc = sim.context.getState(getPositions=True, getVelocities=True, getParameters=True,
+                                       enforcePeriodicBox=False)
+            np.savez(chk_path + ".tmp.npz", state=mm.XmlSerializer.serialize(stc), c=c, W=W,
+                     rows=np.array(rows, dtype=float).reshape(-1, 4), key=chk_key)
+            os.replace(chk_path + ".tmp.npz", chk_path)
         r0_old = r_start + (r_end - r_start) * c / nchunks
         r0_new = r_start + (r_end - r_start) * (c + 1) / nchunks
         st = sim.context.getState(getPositions=True)
@@ -504,11 +570,14 @@ def cmd_pull(a):
     rows.append((10 * r_end, W / KJ_PER_KCAL, 10 * nn_distance_nm(x, ids, L), n_water_near(x, ids, L)))
     np.savetxt(a.out, np.array(rows), delimiter=",", header="r0_A,work_kcal,r_A,n_water_3p4A",
                comments="", fmt=["%.4f", "%.4f", "%.4f", "%d"])
+    if os.path.exists(chk_path):
+        os.remove(chk_path)
     el = time.time() - t0
     lag = max(abs(r_[0] - r_[2]) for r_ in rows)
     print(f"wrote {a.out}: {len(rows)} rows, final work {W/KJ_PER_KCAL:.2f} kcal/mol, "
           f"largest |r - r0| {lag:.3f} A")
-    print(f"speed: {ns_per_day(nchunks*chunk, dt, el):.2f} ns/day ({nchunks*chunk*dt:.0f} ps in {el:.0f} s)")
+    nrun = nchunks - c_start
+    print(f"speed: {ns_per_day(nrun*chunk, dt, el):.2f} ns/day ({nrun*chunk*dt:.0f} ps in {el:.0f} s)")
 
 
 # ------------------------------------------------------------------ command line
@@ -544,6 +613,8 @@ def main():
     e.add_argument("--discard-ps", dest="discard_ps", type=float, default=0.0,
                    help="production time thrown away before the first snapshot (use ~20 for ML)")
     e.add_argument("--ml-min-iter", dest="ml_min_iter", type=int, default=500)
+    e.add_argument("--resume", action="store_true",
+                   help="continue production from the last snapshot already in --outdir (same --ml/--model)")
     q = sub.choices["pull"]
     q.add_argument("--snapshot", required=True); q.add_argument("--out", default="work.csv")
     q.add_argument("--ps", type=float, default=200.0, help="pull length in ps (paper: 1000)")
@@ -557,6 +628,8 @@ def main():
     q.add_argument("--update-fs", dest="update_fs", type=float, default=2.0,
                    help="fs between spring-centre updates (keep well below the ~16 fs spring period)")
     q.add_argument("--record-dA", dest="record_dA", type=float, default=0.02, help="output spacing in r0 (A)")
+    q.add_argument("--chk-ps", dest="chk_ps", type=float, default=5.0,
+                   help="ps between checkpoints (OUT.chk.npz); rerunning the same command resumes from it")
     a = p.parse_args()
     if a.cmd == "check":
         a.ml = "none"
