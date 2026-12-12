@@ -116,7 +116,8 @@ def _add_molecule_bonds(system, topology, atoms):
 
 
 def _cup_lj_force(mm_system, cap, others, cutoff_nm):
-    """Lennard-Jones between the cup and every other atom (and cup-cup), with the prmtop parameters."""
+    """Lennard-Jones between the cup and every other atom (and cup-cup), with the NonbondedForce parameters
+    (already set by set_cup_lj)."""
     nb = [f for f in mm_system.getForces() if isinstance(f, mm.NonbondedForce)]
     assert len(nb) == 1, "expected one NonbondedForce"
     assert not any(isinstance(f, mm.CustomNonbondedForce) for f in mm_system.getForces()), \
@@ -147,7 +148,7 @@ def set_cup_lj(system, cap, choice):
     cap_set = set(cap)
     for k in range(nb.getNumExceptions()):   # 1-4 style exceptions never involve the cup (one atom per molecule)
         i, j, _, _, _ = nb.getExceptionParameters(k)
-        assert not (i in cap_set and j in cap_set), "unexpected exception between cup atoms"
+        assert i not in cap_set and j not in cap_set, "unexpected exception involving a cup atom"
 
 
 def build_system(a, nonbonded=app.PME):
@@ -377,6 +378,8 @@ def _done_snapshots(a):
             break
         if (str(z["cup_lj"]) if "cup_lj" in z.files else "trappe") != a.cup_lj:
             break
+        if (float(z["kr_md"]) if "kr_md" in z.files else 10.0) != KR_MD:   # pre-#32 snapshots used k = 10
+            break
         done.append(f)
     return done
 
@@ -475,7 +478,7 @@ def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
 
 
 def _equil_snapshots(a, sim, system, ids, dt, start):
-    # 3) production with C and N restrained (10 kcal/mol/A^2), evenly spaced snapshots
+    # 3) production with C and N restrained (KR_MD = 20 kcal/mol/A^2 in the 0.5*k convention), evenly spaced snapshots
     prod_ps = 10.0 if a.quick else a.prod_ps
     discard_ps = 1.0 if a.quick else a.discard_ps
     nsnap = a.nsnap
@@ -525,7 +528,7 @@ def cmd_pull(a):
     dt = (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
     # checkpoint next to the output; a rerun of the same command continues from it (e.g. after a GPU crash)
     chk_path = a.out + ".chk.npz"
-    chk_key = f"{os.path.abspath(a.snapshot)}|{a.ml}|{a.model}|{a.seed}|{20.0 if a.quick else a.ps}|{a.record_dA}|{a.r_start}|{a.r_end}|{a.k}|{dt}|{a.update_fs}"
+    chk_key = f"{os.path.abspath(a.snapshot)}|{a.ml}|{a.model}|{a.seed}|{20.0 if a.quick else a.ps}|{a.record_dA}|{a.r_start}|{a.r_end}|{a.k}|{dt}|{a.update_fs}|{a.cup_lj}"
     chk = None
     if os.path.exists(chk_path):
         chk = np.load(chk_path)
