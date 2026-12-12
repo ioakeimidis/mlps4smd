@@ -79,6 +79,11 @@ AM1-BCC/GAFF instead of RESP and hand-assigned vdW types; one-site methane with 
 - --ml all is dropped for now (cost ~220 GPU-h for 10 pulls x 2 systems; segfaults near the 24 GB GPU limit). Scope: --ml none vs --ml solute. --ml all (water on the MLIP, the actual shielding test) is future work; a smaller water box and 5 pulls per system would cut it to ~50-60 GPU-h.
 - Priority: make the force-field baseline match SI Table S6 (1 ns protocol test running; Antigravity issue #29) before more ML runs.
 
+## Fix of 2026-12-12 (issue #29, found by Antigravity, checked by Claude)
+- The prmtop's TraPPE-like methane LJ (Rmin/2 2.0934, eps 0.2941) on the 3.0 A cup gives +244 kcal/mol cup-cup repulsion (checked with ParmEd); minimising it under our production restraint (0.5*10*dr^2) moves each CH4 ~0.6 A outward (nn spacing 3.01 -> 3.46 A), opening the pocket; pulls then lock that geometry. Amber CT (1.9080/0.1094): 18 kcal/mol, 0.13 A at k=20.
+- smd_openmm.py now: --cup-lj ct (default) or trappe (old); restraints doubled to the paper's Amber weights (0.5*k with k = 200 minimise, 20 heat/production). Snapshots store cup_lj; pulls refuse a mismatch. All runs before this fix used trappe + half restraints.
+- toy_model/check_cup.py measures cup deformation in existing snapshots.
+
 ## Current task (set 2026-12-10)
 Reproduce the SMD protocol for the toy systems with Amber force fields plus MLIPs through openmm-ml. Status at the end of 2026-12-10:
 - DONE (merged to main, PRs #1, #6, #7): smd_openmm.py with --ml none|solute|all (MACE-OFF23 small), check/scan/equil/pull stages; slurm_openmm_gpu.sh (replaced the Grid Engine qsub_openmm_gpu.sh); README_mlmm.md (HPC commands, step by step); test_smd_1d.py (independent 1D Langevin test of the pull bookkeeping + jarzynski.py; numpy/scipy/matplotlib, no OpenMM; ~11 s, all pass).

@@ -26,6 +26,13 @@ import openmm.app as app
 from openmm import unit
 
 K_PER_KCAL_A2 = 418.4        # kJ/mol/nm^2 per (kcal/mol/A^2)
+# Position restraints are 0.5*k*dr^2 here; Amber's restraint_wt W means W*dr^2, i.e. k = 2W.
+# Paper (SI p. S16): W = 100 for the minimisation, W = 10 for heating and production.
+KR_MIN, KR_MD = 200.0, 20.0  # kcal/mol/A^2 in the 0.5*k convention (issue #29: was 100 and 10, half the paper's)
+# One-site methane LJ (Rmin/2 in A, epsilon in kcal/mol). The SI says vdW parameters came from manually assigned
+# Amber atom types; for a methane carbon that is CT (= GAFF c3). The TraPPE-like values in the prmtop push the
+# 3.0 A cup apart (+244 kcal/mol cup-cup LJ, ~0.6 A outward under the production restraint; issue #29).
+CUP_LJ = {"ct": (1.9080, 0.1094), "trappe": (2.0934, 0.2941)}
 KJ_PER_KCAL = 4.184
 DEFAULT_DT_FS = {"none": 1.0, "solute": 1.0, "all": 0.5}   # pulls; ML water is flexible -> 0.5 fs
 
@@ -129,10 +136,25 @@ def _cup_lj_force(mm_system, cap, others, cutoff_nm):
     return f
 
 
+def set_cup_lj(system, cap, choice):
+    """Give the one-site methanes the LJ parameters CUP_LJ[choice] (before any ML force is added)."""
+    rmin_half, eps = CUP_LJ[choice]
+    sig = 2 * rmin_half / 2 ** (1 / 6) * unit.angstrom
+    nb = [f for f in system.getForces() if isinstance(f, mm.NonbondedForce)][0]
+    for i in cap:
+        q, _, _ = nb.getParticleParameters(i)
+        nb.setParticleParameters(i, q, sig, eps * unit.kilocalorie_per_mole)
+    cap_set = set(cap)
+    for k in range(nb.getNumExceptions()):   # 1-4 style exceptions never involve the cup (one atom per molecule)
+        i, j, _, _, _ = nb.getExceptionParameters(k)
+        assert not (i in cap_set and j in cap_set), "unexpected exception between cup atoms"
+
+
 def build_system(a, nonbonded=app.PME):
     """Return (topology, system, ids) for the Hamiltonian chosen by a.ml and a.model."""
     top, mm_system = build_mm_system(a.prmtop, nonbonded=nonbonded)
     ids = classify(top.topology)
+    set_cup_lj(mm_system, ids["cap"], a.cup_lj)
     if a.ml == "none":
         return top, mm_system, ids
     from openmmml import MLPotential
@@ -240,7 +262,7 @@ def save_snapshot(path, st, a):
              pos=st.getPositions(asNumpy=True).value_in_unit(unit.nanometer),
              vel=st.getVelocities(asNumpy=True).value_in_unit(unit.nanometer / unit.picosecond),
              box=st.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer),
-             ml=a.ml, model=a.model if a.ml != "none" else "")
+             ml=a.ml, model=a.model if a.ml != "none" else "", cup_lj=a.cup_lj, kr_md=KR_MD)
     os.replace(path + ".tmp.npz", path)      # atomic: a crash never leaves a half-written snapshot
 
 
@@ -353,6 +375,8 @@ def _done_snapshots(a):
         z = np.load(f)
         if str(z["ml"]) != a.ml or (a.ml != "none" and str(z["model"]) != a.model):
             break
+        if (str(z["cup_lj"]) if "cup_lj" in z.files else "trappe") != a.cup_lj:
+            break
         done.append(f)
     return done
 
@@ -378,10 +402,10 @@ def cmd_equil(a):
     sim.context.setPositions(crd.positions)
     if crd.boxVectors is not None:
         sim.context.setPeriodicBoxVectors(*crd.boxVectors)
-    sim.context.setParameter("kr", 100 * K_PER_KCAL_A2)
+    sim.context.setParameter("kr", KR_MIN * K_PER_KCAL_A2)
     sim.minimizeEnergy(maxIterations=5000)                       # OpenMM L-BFGS (paper: steepest descent)
     sim.context.setVelocitiesToTemperature(200 * unit.kelvin, a.seed)
-    sim.context.setParameter("kr", 10 * K_PER_KCAL_A2)
+    sim.context.setParameter("kr", KR_MD * K_PER_KCAL_A2)
     heat1_ps, heat2_ps = (2.0, 2.5) if a.quick else (20.0, 25.0)
     n = 20
     per = int(round(heat1_ps / n / dt))
@@ -417,7 +441,7 @@ def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
         sim.context.setPeriodicBoxVectors(*z["box"])
         sim.context.setPositions(z["pos"])
         sim.context.setVelocities(z["vel"])
-        sim.context.setParameter("kr", 10 * K_PER_KCAL_A2)
+        sim.context.setParameter("kr", KR_MD * K_PER_KCAL_A2)
         print(f"resuming --ml {a.ml} production after {resume_from[-1]} ({len(resume_from)} snapshots kept)", flush=True)
         start = len(resume_from)
         return _equil_snapshots(a, sim, system, ids, dt, start)
@@ -435,7 +459,7 @@ def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
         sim = app.Simulation(top.topology, system, integ, plat, props)
         sim.context.setPeriodicBoxVectors(*st.getPeriodicBoxVectors())
         sim.context.setPositions(st.getPositions())
-        sim.context.setParameter("kr", 10 * K_PER_KCAL_A2)
+        sim.context.setParameter("kr", KR_MD * K_PER_KCAL_A2)
         print("ML context created; first ML energy ...", flush=True)
         e0 = sim.context.getState(getEnergy=True).getPotentialEnergy()
         print(f"first ML energy {e0.value_in_unit(unit.kilocalorie_per_mole):.1f} kcal/mol; minimising ...", flush=True)
@@ -445,7 +469,7 @@ def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
               f"{e1.value_in_unit(unit.kilocalorie_per_mole):.1f} kcal/mol", flush=True)
         sim.context.setVelocitiesToTemperature(300 * unit.kelvin, a.seed + 1)
     else:
-        sim.context.setParameter("kr", 10 * K_PER_KCAL_A2)
+        sim.context.setParameter("kr", KR_MD * K_PER_KCAL_A2)
 
     return _equil_snapshots(a, sim, system, ids, dt, 0)
 
@@ -480,6 +504,9 @@ def cmd_pull(a):
     if str(snap["ml"]) != a.ml or (a.ml != "none" and str(snap["model"]) != a.model):
         sys.exit(f"snapshot was made with --ml {snap['ml']} {snap['model']}, but this pull asks for --ml {a.ml} "
                  f"{a.model}. Pull with the Hamiltonian the snapshot was equilibrated with.")
+    snap_cup = str(snap["cup_lj"]) if "cup_lj" in snap.files else "trappe"
+    if snap_cup != a.cup_lj:
+        sys.exit(f"snapshot was equilibrated with --cup-lj {snap_cup}, but this pull asks for --cup-lj {a.cup_lj}")
     top, system, ids = build_system(a)
     pos, vel, box = snap["pos"], snap["vel"], snap["box"]
     # binding site held in place by a stiff restraint (not frozen); heavy atoms only, because a 1000 kcal/mol/A^2
@@ -593,6 +620,8 @@ def main():
         s.add_argument("--model", default="mace-off23-small",
                        help="openmm-ml model name, e.g. mace-off23-small (default) or ani2x")
         s.add_argument("--precision", default="single", help="MACE only: single (MD) or double")
+        s.add_argument("--cup-lj", dest="cup_lj", default="ct", choices=sorted(CUP_LJ),
+                       help="methane cup LJ: ct (Amber CT, default since issue #29) or trappe (the prmtop values)")
         if name in ("equil", "pull"):
             s.add_argument("--ml", default="none", choices=["none", "solute", "all"])
             s.add_argument("--seed", type=int, default=1)
