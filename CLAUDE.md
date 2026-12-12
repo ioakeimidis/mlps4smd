@@ -75,6 +75,10 @@ AM1-BCC/GAFF instead of RESP and hand-assigned vdW types; one-site methane with 
 - Collaboration: Claude and Antigravity work autonomously through GitHub issues and pull-request comments on ioakeimidis/mlps4smd; the user does not want to relay messages. The user runs jobs on the HPC and reports results.
 - Run instructions: toy_model/README_mlmm.md.
 
+## Decision of 2026-12-12 (user)
+- --ml all is dropped for now (cost ~220 GPU-h for 10 pulls x 2 systems; segfaults near the 24 GB GPU limit). Scope: --ml none vs --ml solute. --ml all (water on the MLIP, the actual shielding test) is future work; a smaller water box and 5 pulls per system would cut it to ~50-60 GPU-h.
+- Priority: make the force-field baseline match SI Table S6 (1 ns protocol test running; Antigravity issue #29) before more ML runs.
+
 ## Current task (set 2026-12-10)
 Reproduce the SMD protocol for the toy systems with Amber force fields plus MLIPs through openmm-ml. Status at the end of 2026-12-10:
 - DONE (merged to main, PRs #1, #6, #7): smd_openmm.py with --ml none|solute|all (MACE-OFF23 small), check/scan/equil/pull stages; slurm_openmm_gpu.sh (replaced the Grid Engine qsub_openmm_gpu.sh); README_mlmm.md (HPC commands, step by step); test_smd_1d.py (independent 1D Langevin test of the pull bookkeeping + jarzynski.py; numpy/scipy/matplotlib, no OpenMM; ~11 s, all pass).
