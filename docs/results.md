@@ -1,0 +1,45 @@
+# Results so far (copied from the HPC analysis output; the raw files stay on the cluster)
+
+All profiles come from `jarzynski.py` with 500 half-set bootstraps. "Barrier" means the peak minus the bound
+minimum, with the bound minimum searched at r0 ≤ 3.6 Å (the definition used in SI Table S6). Energies are in
+kcal/mol relative to r0 = 7.0 Å; kT = 0.60 kcal/mol. The SI reference values (Table S6, 300 K, min/max/barrier)
+are R10_100 0.58 / 1.15 / 0.56 (barrier at about 4.0 Å) and R10_080 0.27 / 0.54 / 0.27.
+
+## Round 1: old cup (TraPPE-like CM, half restraints), 10 x 200 ps pulls, 200 ps production (2026-12-11/12)
+| system, mode | barrier found | barrier height | position (Å) | bound min | dissipation |
+|---|---|---|---|---|---|
+| R10_100 none | 44% | 0.11 ± 0.13 | 3.80 ± 0.41 | +0.07 | 0.24 |
+| R10_100 solute | 22% | 0.10 ± 0.24 | 4.64 ± 0.95 | −0.54 | 0.64 |
+| R10_080 none | 100% | 0.78 ± 0.11 | 5.03 ± 0.12 | −0.33 | 0.42 |
+| R10_080 solute | 55% | 0.77 ± 0.70 | 5.58 ± 0.27 | −1.20 | 0.25 |
+
+## Round 2: old cup, paper protocol (1 ns production, 20 x 1 ns pulls), --ml none (`none1ns`)
+| system | barrier found | barrier height | position (Å) | bound min | dissipation |
+|---|---|---|---|---|---|
+| R10_100 | 94% | 0.21 ± 0.06 | 3.80 ± 0.05 | +0.17 | 0.18 |
+| R10_080 | 100% | 0.60 ± 0.04 | 5.22 ± 0.09 | −0.23 | 0.04 |
+
+## Cup shape (check_cup.py)
+With the old cup, every equilibration expanded the cup: CH4 nearest-neighbour spacing went from 3.01 to
+3.41-3.43 Å, with a mean shift of 0.68-0.73 Å. The nitrile N to its 6 nearest CH4 went from 3.18 to 3.52 Å
+(R10_100) and from 3.48 to 3.94 Å (R10_080). With the corrected cup (`eq_ct1ns`) the spacing is 3.05 Å, the shift
+0.27 Å (thermal), and the pocket 3.27 Å (R10_100) and 3.61 Å (R10_080). The R10_100 `eq_all` run blew up
+numerically: its coordinates reached about 10^4-10^8 Å.
+
+## Round 3: corrected cup (Amber CT, k = 20), paper protocol, --ml none (`ct1ns`)
+| system | barrier found | barrier height | position (Å) | bound min | peak | dissipation |
+|---|---|---|---|---|---|---|
+| R10_100 | 96% | 0.20 ± 0.05 | 3.70 ± 0.04 | +0.54 (SI 0.58) | +0.74 (SI 1.15) | 0.07 |
+| R10_080 | 100% | 0.43 ± 0.03 | 4.98 ± 0.14 | −0.08 (SI 0.27) | +0.35 (SI 0.54) | 0.04 |
+
+## Gas-phase NH3…NCCH3 scan (rigid tleap geometry, moved along N…N; relative to 10 Å)
+| N…N (Å) | 2.6 | 2.8 | 3.0 | 3.2 | 3.4 | 3.6 | 4.0 | 4.5 | 5.0 | 6.0 | 8.0 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| force field | 9.72 | 0.30 | −1.81 | −2.10 | −1.93 | −1.65 | −1.16 | −0.75 | −0.51 | −0.25 | −0.06 |
+| MACE-OFF23 small | 6.40 | 1.55 | −2.27 | −3.35 | −3.01 | −2.68 | −1.62 | −1.04 | −0.40 | −0.00 | −0.00 |
+
+For comparison, the paper (note 20) gives MP2 HCN…NH3 at about −1.7 kcal/mol, BSSE-corrected; that is a
+different, smaller pair.
+
+## Pending
+Round 4, corrected cup, `nonect200` vs `solutect200`: 20 × 200 ps pulls each, submitted 2026-12-12.

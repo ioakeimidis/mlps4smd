@@ -140,6 +140,45 @@ a barrier found in most bootstraps for R10_100 and in few for R10_080 with `none
 whether `solute` and `all` keep, enlarge or remove it. Mean dissipated work well above ~0.6 kcal/mol means the
 200 ps pulls are too fast for that case.
 
+## 6. Current protocol (since 2026-12-12; supersedes the run commands in steps 3-5)
+
+Steps 3-5 above were the first round (old cup, 10 x 200 ps). Since issue #29 the cup uses Amber CT LJ (`--cup-lj ct`,
+the default) and the paper's restraint strengths. Do everything as batch jobs, from these folders:
+`TM=/g21people/$USER/mlps4smd/toy_model`.
+
+Force-field baseline, paper protocol (1 ns production, 20 snapshots, 20 pulls of 1 ns). The pulls wait for their
+equilibration (`--dependency`):
+```bash
+for SYS in R10_100 R10_080; do
+  cd $TM/build_$SYS || break
+  EQ=$(sbatch --parsable -J eqct_$SYS ../slurm_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd \
+       --ml none --prod-ps 1000 --nsnap 20 --outdir eq_ct1ns)
+  sbatch --dependency=afterok:$EQ -J pullct_$SYS --array=0-19 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml none \
+       --snapshot eq_ct1ns/snap_SNAP.npz --out work_ct1ns_SNAP.csv --seed 3SNAP --ps 1000
+done
+```
+
+Force field vs MACE on the hydrogen bond (20 pulls of 200 ps each; solute equilibration about 5 h, pulls about 1 h):
+```bash
+for SYS in R10_100 R10_080; do
+  cd $TM/build_$SYS || break
+  sbatch -J pnone_$SYS --array=0-19 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml none \
+       --snapshot eq_ct1ns/snap_SNAP.npz --out work_nonect200_SNAP.csv --seed 4SNAP --ps 200
+  EQ=$(sbatch --parsable -J eqsol_$SYS ../slurm_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd \
+       --ml solute --prod-ps 1000 --nsnap 20 --outdir eq_solute_ct1ns)
+  sbatch --dependency=afterok:$EQ -J psol_$SYS --array=0-19 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml solute \
+       --snapshot eq_solute_ct1ns/snap_SNAP.npz --out work_solutect200_SNAP.csv --seed 5SNAP --ps 200
+done
+```
+
+Analysis, cup check and gas-phase scan, as one job (about a minute). The arguments are the labels in `work_LABEL_NN.csv`:
+```bash
+cd $TM && sbatch slurm_analyse.sh ct1ns nonect200 solutect200
+ls -t $TM/analyse_*.out | head -1 | xargs cat
+```
+Cluster notes: iqtc09.q nodes cannot see /g21people (exit 0:53); fartor.q has no anaconda module; `--ml all` needs
+24 GB GPUs and is shelved. A crashed pull continues from its checkpoint when the same command is resubmitted.
+
 ## Differences from the paper (say so in any write-up)
 - Engine OpenMM 8.5 (paper: Amber 9). Force field GAFF + AM1-BCC (paper: RESP, hand-assigned vdW types);
   one-site methane with TraPPE-like LJ values still to be verified; TIP3P as in the paper.
