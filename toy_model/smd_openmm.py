@@ -406,6 +406,93 @@ def cmd_scan(a):
     print("Reference point (paper, note 20): MP2 HCN...NH3 about -1.7 kcal/mol at its optimum (BSSE-corrected).")
 
 
+def _gas_energies(a, charges, keep, ml_atoms, frames):
+    """Energies (kcal/mol) of the atoms in `keep` for each frame (positions in nm), everything else switched off.
+    ml_atoms: atoms put on the MLIP (all interactions among them from the MLIP), or [] for the force field."""
+    top, system = build_mm_system(a.prmtop, nonbonded=app.NoCutoff)
+    ids = classify(top.topology)
+    set_cup_lj(system, ids["cap"], a.cup_lj)
+    set_charges(system, top.topology, charges, verbose=False)
+    keep = set(keep)
+    nb = [f for f in system.getForces() if isinstance(f, mm.NonbondedForce)][0]
+    for i in range(system.getNumParticles()):
+        if i not in keep:
+            q, sg, e = nb.getParticleParameters(i); nb.setParticleParameters(i, 0.0, sg, 0.0)
+    for k in range(nb.getNumExceptions()):
+        i, j, q, sg, e = nb.getExceptionParameters(k)
+        if i not in keep or j not in keep:
+            nb.setExceptionParameters(k, i, j, 0.0, sg, 0.0)
+    if ml_atoms:
+        from openmmml import MLPotential
+        system = _create_mixed(MLPotential(a.model), top.topology, system, sorted(ml_atoms),
+                               ml_kwargs(a.model, a.precision))
+    ctx = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("CPU"))
+    out = []
+    for x in frames:
+        ctx.setPositions(x)
+        out.append(ctx.getState(getEnergy=True).getPotentialEnergy().value_in_unit(unit.kilocalorie_per_mole))
+    return np.array(out) - out[-1]
+
+
+def cmd_hbscan(a):
+    """Gas-phase check of the mechanical-embedding balance (docs/results.md, round 6).
+    Two rigid scans against the acetonitrile N: (1) NH3...NCCH3 along the tleap N...N line (as `scan`),
+    (2) H2O...NCCH3 with a TIP3P water on the nitrile axis, linear N...H-O. Each with the force field
+    (AM1-BCC and RESP charges) and with the MLIP on both molecules. In `--ml solute` runs the NH3...nitrile bond
+    comes from the MLIP but the water...nitrile bond from the force-field charges."""
+    a.precision = "double"
+    crd = app.AmberInpcrdFile(a.inpcrd)
+    x0 = np.array(crd.positions.value_in_unit(unit.nanometer))
+    top = app.AmberPrmtopFile(a.prmtop)
+    ids = classify(top.topology)
+    nit, ccn = ids["nitN"], ids["ccn"]
+    # (1) ammonia, moved rigidly along the N...N line
+    u = x0[ids["ammN"]] - x0[nit]; d0 = np.linalg.norm(u); u /= d0
+    fr_nh3 = []
+    for d in a.distances:
+        x = x0.copy(); x[ids["nh3"]] += (d / 10 - d0) * u; fr_nh3.append(x)
+    # (2) the first water of the box, rebuilt on the nitrile axis (TIP3P: O-H 0.9572 A, H-O-H 104.52 deg)
+    wres = next(r for r in top.topology.residues() if r.name in ("WAT", "HOH"))
+    w = {at.name: at.index for at in wres.atoms()}
+    iO = next(i for n, i in w.items() if n.startswith("O")); iH1, iH2 = [i for n, i in sorted(w.items()) if n.startswith("H")]
+    c2 = next(at.index for at in top.topology.atoms() if at.index in ccn and at.name == "C2")
+    ax = x0[nit] - x0[c2]; ax /= np.linalg.norm(ax)
+    perp = np.cross(ax, [1.0, 0, 0]); perp = perp if np.linalg.norm(perp) > 0.1 else np.cross(ax, [0, 1.0, 0])
+    perp /= np.linalg.norm(perp)
+    th = np.radians(104.52); roh = 0.09572
+    fr_w = []
+    for d in a.distances:                      # d = N...O distance
+        x = x0.copy()
+        O = x0[nit] + ax * d / 10
+        x[iO] = O; x[iH1] = O - ax * roh
+        x[iH2] = O + roh * (np.cos(th) * (-ax) + np.sin(th) * perp)
+        fr_w.append(x)
+    wat = [iO, iH1, iH2]
+    res = {}
+    for name, partner, frames in (("NH3", ids["nh3"], fr_nh3), ("H2O", wat, fr_w)):
+        keep = list(ccn) + list(partner)
+        res[name] = {"FF AM1-BCC": _gas_energies(a, "am1bcc", keep, [], frames),
+                     "FF RESP": _gas_energies(a, "resp", keep, [], frames),
+                     a.model: _gas_energies(a, "am1bcc", keep, keep, frames)}
+    for name, title in (("NH3", "NH3...NCCH3, N...N (A)"), ("H2O", "H2O...NCCH3, N...O (A), linear N...H-O")):
+        cols = list(res[name])
+        print(f"\nGas-phase interaction energy, {title}; kcal/mol relative to {a.distances[-1]:.1f} A")
+        print(f"{'dist':>6}" + "".join(f"{c:>18}" for c in cols))
+        for i, d in enumerate(a.distances):
+            print(f"{d:6.2f}" + "".join(f"{res[name][c][i]:18.2f}" for c in cols))
+        print(f"{'min':>6}" + "".join(f"{res[name][c].min():18.2f}" for c in cols))
+    m = {k: {c: res[k][c].min() for c in res[k]} for k in res}
+    print("\nWhat each simulation sees (well depths, kcal/mol):")
+    for lbl, nh3c, h2oc in (("--ml none, AM1-BCC", "FF AM1-BCC", "FF AM1-BCC"),
+                            ("--ml none, RESP", "FF RESP", "FF RESP"),
+                            ("--ml solute, AM1-BCC", a.model, "FF AM1-BCC"),
+                            ("--ml solute, RESP", a.model, "FF RESP"),
+                            (f"all on {a.model}", a.model, a.model)):
+        print(f"  {lbl:24s} NH3...N {m['NH3'][nh3c]:6.2f}   H2O...N {m['H2O'][h2oc]:6.2f}"
+              f"   ratio NH3/H2O {m['NH3'][nh3c] / m['H2O'][h2oc]:5.2f}")
+    print("Rigid monomers, one orientation each: compare the columns, not the absolute numbers.")
+
+
 # ------------------------------------------------------------------ stage: equil
 def _done_snapshots(a):
     """Snapshots already in a.outdir, in order, made with the same --ml and --model."""
@@ -661,7 +748,7 @@ def cmd_pull(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("check", "scan", "equil", "pull"):
+    for name in ("check", "scan", "hbscan", "equil", "pull"):
         s = sub.add_parser(name)
         s.add_argument("--prmtop", required=True)
         s.add_argument("--platform", default="CUDA", choices=["CUDA", "OpenCL", "CPU", "Reference"])
@@ -687,6 +774,10 @@ def main():
     s.add_argument("--inpcrd", required=True)
     s.add_argument("--distances", type=float, nargs="+",
                    default=[2.6, 2.8, 3.0, 3.2, 3.4, 3.6, 4.0, 4.5, 5.0, 6.0, 8.0, 10.0])
+    s = sub.choices["hbscan"]
+    s.add_argument("--inpcrd", required=True)
+    s.add_argument("--distances", type=float, nargs="+",
+                   default=[2.6, 2.8, 3.0, 3.1, 3.2, 3.3, 3.4, 3.6, 4.0, 4.5, 5.0, 6.0, 8.0, 10.0])
     e = sub.choices["equil"]
     e.add_argument("--inpcrd", required=True); e.add_argument("--outdir", default="eq")
     e.add_argument("--prod-ps", dest="prod_ps", type=float, default=1000.0, help="paper: 1000")
@@ -712,9 +803,9 @@ def main():
     q.add_argument("--chk-ps", dest="chk_ps", type=float, default=5.0,
                    help="ps between checkpoints (OUT.chk.npz); rerunning the same command resumes from it")
     a = p.parse_args()
-    if a.cmd == "check":
+    if a.cmd in ("check", "hbscan"):
         a.ml = "none"
-    {"check": cmd_check, "scan": cmd_scan, "equil": cmd_equil, "pull": cmd_pull}[a.cmd](a)
+    {"check": cmd_check, "scan": cmd_scan, "hbscan": cmd_hbscan, "equil": cmd_equil, "pull": cmd_pull}[a.cmd](a)
 
 
 if __name__ == "__main__":
