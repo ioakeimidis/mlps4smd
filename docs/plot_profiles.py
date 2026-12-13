@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "figures")
-BLUE, ORANGE = "#257de0", "#f47230"          # validated pair (dataviz validator)
+BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"   # validated set (dataviz validator)
 INK, INK2, GRID = "#1f1f1f", "#6b6b6b", "#e6e6e6"
 TITLES = {"R10_100": "R10_100 (buried nitrile)", "R10_080": "R10_080 (exposed nitrile)"}
 # SI Table S6, 300 K: bound minimum and barrier top (kcal/mol); barrier position from SI p. S23
@@ -37,6 +37,9 @@ def figure(series, fname, suptitle, show_si=False, waters=True):
         ax = axes[0, j]
         ax.axhline(0, color=GRID, lw=1, zorder=0)
         for label, name, color, ls in series:
+            if not os.path.exists(os.path.join(HERE, "profiles", system, f"profile_{label}.csv")):
+                print(f"  (no profile_{label}.csv for {system}: curve skipped)")
+                continue
             r, g, sd, w = load(system, label)
             ax.fill_between(r, g - sd, g + sd, color=color, alpha=0.18, lw=0)
             ax.plot(r, g, color=color, lw=2, ls=ls, label=name)
@@ -77,8 +80,9 @@ figure([("nonect200", "force field (20 × 200 ps)", BLUE, "-"),
        "fig1_ff_vs_mace.png", "Force field vs MACE-OFF23 on the hydrogen bond (corrected cup)")
 
 # 2. Force-field baseline vs the paper: the cup fix, both with the paper protocol (20 x 1 ns)
-figure([("none1ns", "old cup (TraPPE LJ)", ORANGE, "--"),
-        ("ct1ns", "corrected cup (Amber CT LJ)", BLUE, "-")],
+figure([("none1ns", "old cup, AM1-BCC charges", ORANGE, "--"),
+        ("ct1ns", "corrected cup, AM1-BCC charges", BLUE, "-"),
+        ("resp1ns", "corrected cup, RESP charges", AQUA, "-.")],
        "fig2_cup_fix_vs_si.png", "Force-field baseline, paper protocol (20 × 1 ns), vs SI Table S6",
        show_si=True, waters=False)
 
