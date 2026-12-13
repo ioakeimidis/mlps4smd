@@ -102,6 +102,26 @@ Readings (Claude, 2026-12-13):
 - **R10_100 solute dissipation is 0.95 kcal/mol, above kT.** The contact region (r0 < 3.5 Å) is therefore biased upward and the "no contact well" reading is uncertain there. The outer well at about 4.3 Å comes before most of the dissipation.
 - The force field alone with RESP at 200 ps (none) agrees with resp1ns within the expected about 0.1-0.3 speed bias.
 
+## Gas-phase hydrogen-bond balance (`hbscan`, job 263382; 2026-12-13)
+Rigid monomers, one orientation each, well depths in kcal/mol. The AM1-BCC and MACE NH3 columns reproduce the earlier `scan` (−2.10, −3.35).
+
+| setup (what the simulation sees) | NH3···N≡C | H2O···N≡C | ratio NH3/H2O |
+|---|---|---|---|
+| `--ml none`, AM1-BCC | −2.10 | −3.76 | 0.56 |
+| `--ml none`, RESP | −2.86 | −4.75 | 0.60 |
+| `--ml solute`, AM1-BCC (round 4) | −3.35 (MACE) | −3.76 (FF) | **0.89** |
+| `--ml solute`, RESP (round 6) | −3.35 (MACE) | −4.75 (FF) | 0.70 |
+| everything on MACE (reference) | −3.35 | −4.94 | 0.68 |
+
+Readings (Claude, 2026-12-13). These correct the round-6 reading above:
+- **Round 4 (AM1-BCC + MACE solute) was the imbalanced setup.** Ammonia was favoured over water by 0.89, against 0.68 if everything were on MACE. This likely exaggerated the MACE wells in round 4.
+- **Round 6 (RESP + MACE solute) is balanced like all-MACE (0.70 vs 0.68), at least for this crude measure.** RESP charges make mechanical embedding consistent with MACE's own water–nitrile bond (−4.75 vs −4.94). Round 6 is therefore the more trustworthy ML/MM comparison.
+- **The simple two-bond balance does NOT explain the lost contact well in R10_100.** By the ratio, round 6 should favour ammonia slightly more than the RESP force field (0.70 vs 0.60), yet it loses the contact well. R10_080 behaves as the ratio predicts (MACE deeper by about 0.5).
+- **Remaining candidates for R10_100:**
+  1. Sampling bias: the dissipation is 0.95 > kT, and the bias pushes the contact region up.
+  2. The shape of MACE's NH3···NCCH3 curve. It is more repulsive at 2.8 Å (+1.55 vs −0.88 RESP), and it has no attraction beyond about 5.5 Å (0.00 vs −0.32 at 6 Å), which the force field still provides while the probe desolvates in the pocket.
+  Slower MACE pulls in R10_100 would separate (1) from (2).
+
 ## Figures (docs/figures, made by `python docs/plot_profiles.py` from docs/profiles/, the profile CSVs copied from the cluster)
 Shaded bands are ±1 SD over the 500 half-set bootstraps.
 - `fig1_ff_vs_mace.png`: round 6, force field vs MACE on the solute with RESP charges, with the smoothed water count at the nitrile N.
