@@ -49,9 +49,10 @@ def figure(series, fname, suptitle, show_si=False, waters=True):
                 axes[1, j].plot(r[k:-k], ws[k:-k], color=color, lw=2, ls=ls)
         if show_si:
             mn, mx = SI[system]
-            for y, t, dy, va in [(mn, "SI bound min", -0.06, "top"), (mx, "SI barrier top", 0.06, "bottom")]:
+            for y in (mn, mx):
                 ax.axhline(y, color=INK2, lw=1, ls=":", zorder=0)
-                ax.text(6.9, y + dy, t, color=INK2, fontsize=8, ha="left", va=va)
+            ax.text(6.9, -1.35, f"dotted: SI Table S6 bound minimum ({mn:.2f})\nand barrier top ({mx:.2f}), kcal/mol",
+                    color=INK2, fontsize=8, ha="left", va="bottom")
         ax.set_title(TITLES[system], color=INK, fontsize=11, loc="left")
         ax.set_xlim(7.0, 2.5)                       # pull direction: left to right
         ax.set_ylim(-1.5, 2.5)
