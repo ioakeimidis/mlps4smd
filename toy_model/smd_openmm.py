@@ -33,6 +33,12 @@ KR_MIN, KR_MD = 200.0, 20.0  # kcal/mol/A^2 in the 0.5*k convention (issue #29: 
 # Amber atom types; for a methane carbon that is CT (= GAFF c3). The TraPPE-like values in the prmtop push the
 # 3.0 A cup apart (+244 kcal/mol cup-cup LJ, ~0.6 A outward under the production restraint; issue #29).
 CUP_LJ = {"ct": (1.9080, 0.1094), "trappe": (2.0934, 0.2941)}
+# Solute partial charges (e). am1bcc: keep the prmtop's (antechamber AM1-BCC). resp: HF/6-31G* two-stage RESP
+# from resp_charges.py (2026-12-13, the paper's charge model; issue #29), rounded to 3 decimals with the
+# rounding residue (0.001 e) put on C3 / N1 so each molecule stays neutral.
+CHARGES = {"am1bcc": None,
+           "resp": {"CCN": {"N1": -0.511, "C2": 0.449, "C3": -0.412, "H4": 0.158, "H5": 0.158, "H6": 0.158},
+                    "NH3": {"N1": -1.101, "H2": 0.367, "H3": 0.367, "H4": 0.367}}}
 KJ_PER_KCAL = 4.184
 DEFAULT_DT_FS = {"none": 1.0, "solute": 1.0, "all": 0.5}   # pulls; ML water is flexible -> 0.5 fs
 
@@ -151,11 +157,45 @@ def set_cup_lj(system, cap, choice):
         assert i not in cap_set and j not in cap_set, "unexpected exception involving a cup atom"
 
 
+def set_charges(system, topology, choice, verbose=True):
+    """Replace the CCN / NH3 partial charges by CHARGES[choice] (before any ML force is added).
+    Nonbonded exceptions (scaled 1-4 pairs) are rescaled by q_i*q_j(new) / q_i*q_j(old)."""
+    table = CHARGES[choice]
+    if table is None:
+        return
+    nb = [f for f in system.getForces() if isinstance(f, mm.NonbondedForce)][0]
+    old, new = {}, {}
+    for res in topology.residues():
+        if res.name not in table:
+            continue
+        assert sorted(a.name for a in res.atoms()) == sorted(table[res.name]), f"atom names of {res.name} differ"
+        for at in res.atoms():
+            q, sig, eps = nb.getParticleParameters(at.index)
+            old[at.index] = q.value_in_unit(unit.elementary_charge)
+            new[at.index] = table[res.name][at.name]
+            nb.setParticleParameters(at.index, new[at.index] * unit.elementary_charge, sig, eps)
+            if verbose:
+                print(f"  --charges {choice}: {res.name} {at.name} {old[at.index]:+.3f} -> {new[at.index]:+.3f}",
+                      flush=True)
+        assert abs(sum(table[res.name].values())) < 1e-9, f"{res.name} RESP charges are not neutral"
+    for k in range(nb.getNumExceptions()):
+        i, j, qq, sig, eps = nb.getExceptionParameters(k)
+        if (i in new or j in new) and qq.value_in_unit(unit.elementary_charge ** 2) != 0.0:
+            qi_o, qj_o = old.get(i, None), old.get(j, None)
+            qi_o = qi_o if qi_o is not None else nb.getParticleParameters(i)[0].value_in_unit(unit.elementary_charge)
+            qj_o = qj_o if qj_o is not None else nb.getParticleParameters(j)[0].value_in_unit(unit.elementary_charge)
+            scale = qq.value_in_unit(unit.elementary_charge ** 2) / (qi_o * qj_o)
+            nb.setExceptionParameters(k, i, j, scale * new.get(i, qi_o) * new.get(j, qj_o) * unit.elementary_charge ** 2,
+                                      sig, eps)
+    assert old, "no CCN / NH3 residues found for --charges"
+
+
 def build_system(a, nonbonded=app.PME):
     """Return (topology, system, ids) for the Hamiltonian chosen by a.ml and a.model."""
     top, mm_system = build_mm_system(a.prmtop, nonbonded=nonbonded)
     ids = classify(top.topology)
     set_cup_lj(mm_system, ids["cap"], a.cup_lj)
+    set_charges(mm_system, top.topology, a.charges)
     if a.ml == "none":
         return top, mm_system, ids
     from openmmml import MLPotential
@@ -263,7 +303,8 @@ def save_snapshot(path, st, a):
              pos=st.getPositions(asNumpy=True).value_in_unit(unit.nanometer),
              vel=st.getVelocities(asNumpy=True).value_in_unit(unit.nanometer / unit.picosecond),
              box=st.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer),
-             ml=a.ml, model=a.model if a.ml != "none" else "", cup_lj=a.cup_lj, kr_md=KR_MD)
+             ml=a.ml, model=a.model if a.ml != "none" else "", cup_lj=a.cup_lj, kr_md=KR_MD,
+             charges=a.charges)
     os.replace(path + ".tmp.npz", path)      # atomic: a crash never leaves a half-written snapshot
 
 
@@ -379,6 +420,8 @@ def _done_snapshots(a):
         if (str(z["cup_lj"]) if "cup_lj" in z.files else "trappe") != a.cup_lj:
             break
         if (float(z["kr_md"]) if "kr_md" in z.files else 10.0) != KR_MD:   # pre-#32 snapshots used k = 10
+            break
+        if (str(z["charges"]) if "charges" in z.files else "am1bcc") != a.charges:
             break
         done.append(f)
     return done
@@ -510,6 +553,9 @@ def cmd_pull(a):
     snap_cup = str(snap["cup_lj"]) if "cup_lj" in snap.files else "trappe"
     if snap_cup != a.cup_lj:
         sys.exit(f"snapshot was equilibrated with --cup-lj {snap_cup}, but this pull asks for --cup-lj {a.cup_lj}")
+    snap_q = str(snap["charges"]) if "charges" in snap.files else "am1bcc"
+    if snap_q != a.charges:
+        sys.exit(f"snapshot was equilibrated with --charges {snap_q}, but this pull asks for --charges {a.charges}")
     top, system, ids = build_system(a)
     pos, vel, box = snap["pos"], snap["vel"], snap["box"]
     # binding site held in place by a stiff restraint (not frozen); heavy atoms only, because a 1000 kcal/mol/A^2
@@ -528,7 +574,7 @@ def cmd_pull(a):
     dt = (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
     # checkpoint next to the output; a rerun of the same command continues from it (e.g. after a GPU crash)
     chk_path = a.out + ".chk.npz"
-    chk_key = f"{os.path.abspath(a.snapshot)}|{a.ml}|{a.model}|{a.seed}|{20.0 if a.quick else a.ps}|{a.record_dA}|{a.r_start}|{a.r_end}|{a.k}|{dt}|{a.update_fs}|{a.cup_lj}"
+    chk_key = f"{os.path.abspath(a.snapshot)}|{a.ml}|{a.model}|{a.seed}|{20.0 if a.quick else a.ps}|{a.record_dA}|{a.r_start}|{a.r_end}|{a.k}|{dt}|{a.update_fs}|{a.cup_lj}|{a.charges}"
     chk = None
     if os.path.exists(chk_path):
         chk = np.load(chk_path)
@@ -625,6 +671,8 @@ def main():
         s.add_argument("--precision", default="single", help="MACE only: single (MD) or double")
         s.add_argument("--cup-lj", dest="cup_lj", default="ct", choices=sorted(CUP_LJ),
                        help="methane cup LJ: ct (Amber CT, default since issue #29) or trappe (the prmtop values)")
+        s.add_argument("--charges", default="am1bcc", choices=sorted(CHARGES),
+                       help="solute charges: am1bcc (the prmtop's, default) or resp (HF/6-31G* RESP, resp_charges.py)")
         if name in ("equil", "pull"):
             s.add_argument("--ml", default="none", choices=["none", "solute", "all"])
             s.add_argument("--seed", type=int, default=1)
