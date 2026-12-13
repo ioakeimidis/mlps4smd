@@ -171,6 +171,19 @@ for SYS in R10_100 R10_080; do
 done
 ```
 
+RESP charges for acetonitrile and ammonia (2026-12-13, issue #29; values from `resp_charges.py`, built into
+`smd_openmm.py` as `--charges resp`): the force-field baseline again, paper protocol, labels `resp1ns`:
+```bash
+for SYS in R10_100 R10_080; do
+  cd $TM/build_$SYS || break
+  EQ=$(sbatch --parsable -J eqresp_$SYS ../slurm_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd \
+       --ml none --charges resp --prod-ps 1000 --nsnap 20 --outdir eq_resp1ns)
+  sbatch --dependency=afterok:$EQ -J presp_$SYS --array=0-19 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml none \
+       --charges resp --snapshot eq_resp1ns/snap_SNAP.npz --out work_resp1ns_SNAP.csv --seed 6SNAP --ps 1000
+done
+```
+Then `sbatch slurm_analyse.sh ct1ns resp1ns`. Pulls refuse a snapshot made with other `--charges`.
+
 Analysis, cup check and gas-phase scan, as one job (about a minute). The arguments are the labels in `work_LABEL_NN.csv`:
 ```bash
 cd $TM && sbatch slurm_analyse.sh ct1ns nonect200 solutect200
