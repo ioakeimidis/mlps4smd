@@ -75,10 +75,14 @@ def figure(series, fname, suptitle, show_si=False, waters=True):
     print("wrote", os.path.join(OUT, fname))
 
 
-# 1. Main result: force field vs MACE-OFF23 on the solute, corrected cup, 20 x 200 ps each
+# 1. Main result: force field vs MACE-OFF23 on the solute, corrected cup, RESP charges, 20 x 200 ps each
+figure([("nonresp200", "force field (20 × 200 ps)", BLUE, "-"),
+        ("soluteresp200", "MACE on solute (20 × 200 ps)", ORANGE, "--")],
+       "fig1_ff_vs_mace.png", "Force field vs MACE-OFF23 on the hydrogen bond (corrected cup, RESP charges)")
+# 1b. The same with AM1-BCC charges (round 4): the MACE result depends on the force-field charges of the solute
 figure([("nonect200", "force field (20 × 200 ps)", BLUE, "-"),
         ("solutect200", "MACE on solute (20 × 200 ps)", ORANGE, "--")],
-       "fig1_ff_vs_mace.png", "Force field vs MACE-OFF23 on the hydrogen bond (corrected cup)")
+       "fig1b_ff_vs_mace_am1bcc.png", "Force field vs MACE-OFF23, AM1-BCC charges (round 4)")
 
 # 2. Force-field baseline vs the paper: the cup fix, both with the paper protocol (20 x 1 ns)
 figure([("none1ns", "old cup, AM1-BCC charges", ORANGE, "--"),

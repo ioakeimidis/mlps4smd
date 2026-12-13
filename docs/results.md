@@ -80,8 +80,31 @@ Readings (Claude, 2026-12-13):
 - **Round 4 (none vs MACE solute) used AM1-BCC charges.** The solute–water coupling in `--ml solute` uses these charges, so a RESP version of round 4 would be the consistent comparison.
 - The gas-phase scan in `slurm_analyse.sh` still uses AM1-BCC charges for the force-field column.
 
+## Round 6: force field vs MACE with RESP charges (`nonresp200` vs `soluteresp200`; 2026-12-13)
+Same as round 4, but with `--charges resp`. `none` starts from the eq_resp1ns snapshots; `solute` from its own
+1 ns equilibration (eq_solute_resp1ns; cup intact, nn 3.06 Å). 20 pulls of 200 ps each.
+
+| system, mode | bound min (r0 ≤ 3.6) | barrier (all samples) | found | position (Å) | end (2.5 Å) | dissipation |
+|---|---|---|---|---|---|---|
+| R10_100 none | +0.57 at 3.14 | 0.45 ± 0.13 | 100% | 3.78 ± 0.11 | 11.46 | 0.50 |
+| R10_100 solute | +0.66 at 3.58 (edge: no contact well) | −0.14 ± 0.18 | 34% | 5.32 ± 0.06 | 9.74 | **0.95 > kT** |
+| R10_080 none | +0.04 at 3.22 | 0.41 ± 0.06 | 100% | 4.26 ± 0.35 | 11.95 | 0.23 |
+| R10_080 solute | −0.44 at 3.58 (edge) | 0.58 ± 0.24 | 89% | 5.59 ± 0.16 | 5.75 | 0.38 |
+
+Profile values (kcal/mol, every 0.3 Å) show the shape behind these numbers:
+- **R10_100 solute** has its free-energy minimum at about 4.3 Å (−0.19 ± 0.15), not at contact. The contact region at 3.1 Å is +1.05 ± 0.25, so there is no contact well. The water count at the nitrile N stays higher than with the force field down to about 3.3 Å.
+- **R10_080 solute** has a broad well from 4.6 to 3.4 Å at −0.3 to −0.5. Water stays on the nitrile N (1.3-1.4) where the force field strips it to 0.8-1.1.
+
+Readings (Claude, 2026-12-13):
+- **With RESP, the MACE result changes qualitatively in the buried pocket.** With AM1-BCC charges MACE deepened the contact well; with RESP it removes it, and the ammonia prefers about 4.3 Å, probably water-bridged. This is a hypothesis; the structures have not been checked.
+- **A likely reason is the mechanical-embedding imbalance.** In `--ml solute`, the CCN-NH3 hydrogen bond comes from MACE, which is independent of the force-field charges, while the CCN/NH3-water interactions come from the force-field charges. RESP makes the nitrile N more negative (−0.511 vs −0.376), which strengthens the water-nitrile hydrogen bond but not the ammonia-nitrile one. Water then wins the competition for the nitrile N. In the pure force field both bonds get stronger together.
+- **So the ML/MM result depends on the MM charges at the level of 0.5-1 kcal/mol,** as large as the effect under study. With mechanical embedding, "MACE on the solute" is not a clean test of a better hydrogen bond. Cleaner tests: `--ml all` (water on MACE too), or charges for the solute–water terms that are consistent with MACE.
+- **R10_100 solute dissipation is 0.95 kcal/mol, above kT.** The contact region (r0 < 3.5 Å) is therefore biased upward and the "no contact well" reading is uncertain there. The outer well at about 4.3 Å comes before most of the dissipation.
+- The force field alone with RESP at 200 ps (none) agrees with resp1ns within the expected about 0.1-0.3 speed bias.
+
 ## Figures (docs/figures, made by `python docs/plot_profiles.py` from docs/profiles/, the profile CSVs copied from the cluster)
 Shaded bands are ±1 SD over the 500 half-set bootstraps.
-- `fig1_ff_vs_mace.png`: round 4, force field vs MACE on the solute, with the smoothed water count at the nitrile N.
+- `fig1_ff_vs_mace.png`: round 6, force field vs MACE on the solute with RESP charges, with the smoothed water count at the nitrile N.
+- `fig1b_ff_vs_mace_am1bcc.png`: the same comparison with AM1-BCC charges (round 4).
 - `fig2_cup_fix_vs_si.png`: force-field baseline with the paper protocol, old vs corrected cup, with the SI Table S6 bound minimum and barrier top.
 - `fig3_pull_speed.png`: force field on the corrected cup, 1 ns vs 200 ps pulls (the ~0.3 kcal/mol speed bias).
