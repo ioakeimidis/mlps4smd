@@ -59,6 +59,27 @@ Readings (Claude, 2026-12-13):
 - **MACE is much softer at short range.** At 2.5 Å the free energy is 9.3 vs 11.8 and 5.5 vs 12.0; the gas phase gives 6.4 vs 9.7 at 2.6 Å.
 - **Protocol bias.** For `none` with the same snapshots, 200 ps pulls give bound +0.23 / barrier 0.36 (R10_100), while 1 ns gives +0.54 / 0.20. Finite-sampling bias at 200 ps is therefore about 0.3 kcal/mol in absolute values. none vs solute is compared at the same speed; compare only differences.
 
+## Round 5: RESP charges, force field, paper protocol (`resp1ns`; 2026-12-13)
+Corrected cup with HF/6-31G* RESP charges for CCN and NH3 (`--charges resp`; nitrile N −0.511 instead of −0.376),
+1 ns production with 20 snapshots, then 20 pulls of 1 ns. The cup stays intact (nn 3.05 Å, dr 0.26-0.28 Å).
+
+| system | charges | bound min | barrier (all samples) | found | position (Å) | peak = min + barrier | dissipation |
+|---|---|---|---|---|---|---|---|
+| R10_100 | AM1-BCC (ct1ns) | +0.54 | 0.20 ± 0.05 | 96% | 3.70 ± 0.04 | 0.74 | 0.07 |
+| R10_100 | RESP (resp1ns) | +0.69 | 0.43 ± 0.05 | 100% | 3.70 ± 0.03 | 1.12 | 0.13 |
+| R10_100 | SI Table S6 | 0.58 | 0.56 | | ~4.0 | 1.15 | |
+| R10_080 | AM1-BCC (ct1ns) | −0.08 | 0.43 ± 0.03 | 100% | 4.98 ± 0.14 | 0.35 | 0.04 |
+| R10_080 | RESP (resp1ns) | +0.24 | 0.36 ± 0.03 | 100% | 4.65 ± 0.27 | 0.60 | 0.10 |
+| R10_080 | SI Table S6 | 0.27 | 0.27 | | | 0.54 | |
+
+Readings (Claude, 2026-12-13):
+- **RESP brings all four Table S6 numbers to within about 0.1 kcal/mol.** With AM1-BCC they were off by up to 0.4. Under RESP the bound minimum is 0.69 / 0.24 (SI 0.58 / 0.27) and the peak is 1.12 / 0.60 (SI 1.15 / 0.54).
+- **The barrier order now matches the SI: R10_100 > R10_080.** The barrier difference is 0.07 ± 0.06, so the order of the heights alone is only weakly resolved. The bound states are clearly ordered: 0.69 vs 0.24.
+- **The R10_100 barrier is still 0.13 lower than the SI's, and 0.3 Å closer in.** R10_080's is 0.09 higher.
+- **Charges were the main cause of the earlier mismatch,** as estimated in #29. The cup LJ fix and RESP together give a force-field baseline that reproduces SI Table S6 semi-quantitatively.
+- **Round 4 (none vs MACE solute) used AM1-BCC charges.** The solute–water coupling in `--ml solute` uses these charges, so a RESP version of round 4 would be the consistent comparison.
+- The gas-phase scan in `slurm_analyse.sh` still uses AM1-BCC charges for the force-field column.
+
 ## Figures (docs/figures, made by `python docs/plot_profiles.py` from docs/profiles/, the profile CSVs copied from the cluster)
 Shaded bands are ±1 SD over the 500 half-set bootstraps.
 - `fig1_ff_vs_mace.png`: round 4, force field vs MACE on the solute, with the smoothed water count at the nitrile N.
