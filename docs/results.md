@@ -58,3 +58,9 @@ Readings (Claude, 2026-12-13):
 - **The barrier moves outward with MACE,** to about 5.5 Å in both systems. A possible reason, NOT tested: MACE's NH3…NCCH3 attraction vanishes beyond about 5 Å, while the force field still attracts out to 6-8 Å.
 - **MACE is much softer at short range.** At 2.5 Å the free energy is 9.3 vs 11.8 and 5.5 vs 12.0; the gas phase gives 6.4 vs 9.7 at 2.6 Å.
 - **Protocol bias.** For `none` with the same snapshots, 200 ps pulls give bound +0.23 / barrier 0.36 (R10_100), while 1 ns gives +0.54 / 0.20. Finite-sampling bias at 200 ps is therefore about 0.3 kcal/mol in absolute values. none vs solute is compared at the same speed; compare only differences.
+
+## Figures (docs/figures, made by `python docs/plot_profiles.py` from docs/profiles/, the profile CSVs copied from the cluster)
+Shaded bands are ±1 SD over the 500 half-set bootstraps.
+- `fig1_ff_vs_mace.png`: round 4, force field vs MACE on the solute, with the smoothed water count at the nitrile N.
+- `fig2_cup_fix_vs_si.png`: force-field baseline with the paper protocol, old vs corrected cup, with the SI Table S6 bound minimum and barrier top.
+- `fig3_pull_speed.png`: force field on the corrected cup, 1 ns vs 200 ps pulls (the ~0.3 kcal/mol speed bias).
