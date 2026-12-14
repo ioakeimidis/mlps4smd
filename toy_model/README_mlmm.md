@@ -184,6 +184,14 @@ done
 ```
 Then `sbatch slurm_analyse.sh ct1ns resp1ns`. Pulls refuse a snapshot made with other `--charges`.
 
+Round 6 (2026-12-13, as submitted): force field vs MACE on the solute with RESP, 20 × 200 ps each. `nonresp200`
+pulls start from the same `eq_resp1ns` snapshots as `resp1ns`, so `resp1ns` vs `nonresp200` is the RESP pull-speed
+check (`docs/fig3_pull_speed_resp.png`); `soluteresp200` needs its own `--ml solute` equilibration:
+```bash
+for SYS in R10_100 R10_080; do cd $TM/build_$SYS || break; sbatch -J pnoner_$SYS --array=0-19 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml none --charges resp --snapshot eq_resp1ns/snap_SNAP.npz --out work_nonresp200_SNAP.csv --seed 7SNAP --ps 200; EQ=$(sbatch --parsable -J eqsolr_$SYS ../slurm_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd --ml solute --charges resp --prod-ps 1000 --nsnap 20 --outdir eq_solute_resp1ns); sbatch --dependency=afterok:$EQ -J psolr_$SYS --array=0-19 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml solute --charges resp --snapshot eq_solute_resp1ns/snap_SNAP.npz --out work_soluteresp200_SNAP.csv --seed 8SNAP --ps 200; done
+```
+Then `sbatch slurm_analyse.sh resp1ns nonresp200 soluteresp200`.
+
 More RESP pulls (2026-12-14), to test whether the barrier difference R10_100 − R10_080 (0.07 ± 0.06 with 20
 pulls; SI 0.29) is real. Two more independent equilibrations per system (equilibration seeds 2 and 3, labels
 `resp1nsb` and `resp1nsc`), each with 20 × 1 ns pulls: 60 pulls per system in all, from three independent
