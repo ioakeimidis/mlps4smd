@@ -2,6 +2,7 @@
 # Jarzynski analysis of all finished pulls, the cup-shape check (about a minute; a GPU node only because CPU nodes cannot see the folder), plus the gas-phase NH3...NCCH3 scan.
 # Run from toy_model/:   sbatch slurm_analyse.sh            (modes none and solute)
 #                        sbatch slurm_analyse.sh none solute all
+#                        sbatch slurm_analyse.sh resp1ns resp1nsb resp1ns+resp1nsb+resp1nsc   (+ pools labels)
 # Output: analyse_JOBID.out here; profile_MODE.* in each build_R10_*/ folder.
 #SBATCH -J analyse
 # iqtc09.q nodes do not mount /g1819work-3 (where /g21people lives): a job there failed at once with exit 0:53.
@@ -26,10 +27,14 @@ MODES=("$@"); [ ${#MODES[@]} -eq 0 ] && MODES=(none solute)
 for SYS in R10_100 R10_080; do
   cd "$TOP/build_$SYS" || continue
   for ML in "${MODES[@]}"; do
-    n=$(ls work_${ML}_[0-9][0-9].csv 2>/dev/null | wc -l)
-    echo; echo "################ $SYS --ml $ML: $n work files"
+    # A label joined with + (e.g. resp1ns+resp1nsb+resp1nsc) pools the work files of all its parts.
+    IFS='+' read -ra PARTS <<< "$ML"
+    FILES=()
+    for P in "${PARTS[@]}"; do FILES+=($(ls work_${P}_[0-9][0-9].csv 2>/dev/null)); done
+    n=${#FILES[@]}
+    echo; echo "################ $SYS $ML: $n work files"
     [ "$n" -gt 0 ] || continue
-    "$PY" ../jarzynski.py work_${ML}_[0-9][0-9].csv --out profile_${ML} --label "$SYS --ml $ML"
+    "$PY" ../jarzynski.py "${FILES[@]}" --out "profile_${ML//+/_}" --label "$SYS $ML"
   done
 done
 

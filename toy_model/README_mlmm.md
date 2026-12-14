@@ -184,6 +184,19 @@ done
 ```
 Then `sbatch slurm_analyse.sh ct1ns resp1ns`. Pulls refuse a snapshot made with other `--charges`.
 
+More RESP pulls (2026-12-14), to test whether the barrier difference R10_100 − R10_080 (0.07 ± 0.06 with 20
+pulls; SI 0.29) is real. Two more independent equilibrations per system (equilibration seeds 2 and 3, labels
+`resp1nsb` and `resp1nsc`), each with 20 × 1 ns pulls: 60 pulls per system in all, from three independent
+1 ns productions. Same protocol as `resp1ns`; `smd_openmm.py` is unchanged. One line, from anywhere:
+```bash
+TM=/g21people/g21georgios/mlps4smd/toy_model; for SYS in R10_100 R10_080; do for B in b c; do if [ $B = b ]; then S=2; else S=3; fi; cd $TM/build_$SYS && EQ=$(sbatch --parsable -J eqresp${B}_$SYS ../slurm_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd --ml none --charges resp --prod-ps 1000 --nsnap 20 --seed $S --outdir eq_resp1ns$B) && sbatch --dependency=afterok:$EQ -J presp${B}_$SYS --array=0-19 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml none --charges resp --snapshot eq_resp1ns$B/snap_SNAP.npz --out work_resp1ns${B}_SNAP.csv --seed $((S+5))SNAP --ps 1000; done; done
+```
+Analysis: each batch alone (the spread between them shows how much the result depends on the equilibration),
+then all 60 pooled (a label joined with `+` pools its parts):
+```bash
+cd /g21people/g21georgios/mlps4smd/toy_model && sbatch slurm_analyse.sh resp1ns resp1nsb resp1nsc resp1ns+resp1nsb+resp1nsc
+```
+
 Analysis, cup check and gas-phase scan, as one job (about a minute). The arguments are the labels in `work_LABEL_NN.csv`:
 ```bash
 cd $TM && sbatch slurm_analyse.sh ct1ns nonect200 solutect200
