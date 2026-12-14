@@ -168,3 +168,5 @@ Shaded bands are ±1 SD over the 500 half-set bootstraps.
 - `fig1b_ff_vs_mace_am1bcc.png`: the same comparison with AM1-BCC charges (round 4).
 - `fig2_cup_fix_vs_si.png`: force-field baseline with the paper protocol, old vs corrected cup, with the SI Table S6 bound minimum and barrier top.
 - `fig3_pull_speed.png`: force field on the corrected cup, 1 ns vs 200 ps pulls (the ~0.3 kcal/mol speed bias).
+- `fig4_contrast_cup.png`: barrier heights, buried vs exposed, for the SI, our standard cup (60 RESP pulls) and the larger rigid methanes (made by `python docs/plot_slides.py` from the numbers above).
+- `fig5_hbond_ff_mace_ani.png`: gas-phase NH3···NCCH3 curves, force field (RESP) vs MACE-OFF23 small vs ANI-2x (same script).
