@@ -205,6 +205,17 @@ then all 60 pooled (a label joined with `+` pools its parts):
 cd /g21people/g21georgios/mlps4smd/toy_model && sbatch slurm_analyse.sh resp1ns resp1nsb resp1nsc resp1ns+resp1nsb+resp1nsc
 ```
 
+Large methanes in an intact cup (2026-12-14, test of why the shielding contrast is too small: SI 0.29, ours
+0.07 ± 0.06). The TraPPE-like methanes (the prmtop's) open the 3.0 Å cup under the paper's weak production
+restraint (k = 20). If the authors' cup was effectively frozen, they could have used such methanes: a tighter, more
+hydrophobic pocket. `--cup-k 1000` restrains the cup to its built geometry during equilibration as stiffly as in
+the pulls. RESP charges, otherwise the `resp1ns` protocol; label `resptrappek`. One line:
+```bash
+TM=/g21people/g21georgios/mlps4smd/toy_model; for SYS in R10_100 R10_080; do cd $TM/build_$SYS && EQ=$(sbatch --parsable -J eqtrk_$SYS ../slurm_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd --ml none --charges resp --cup-lj trappe --cup-k 1000 --prod-ps 1000 --nsnap 20 --outdir eq_resp_trappek) && sbatch --dependency=afterok:$EQ -J ptrk_$SYS --array=0-19 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml none --charges resp --cup-lj trappe --cup-k 1000 --snapshot eq_resp_trappek/snap_SNAP.npz --out work_resptrappek_SNAP.csv --seed 9SNAP --ps 1000; done
+```
+Then `cd $TM && sbatch slurm_analyse.sh resp1ns resptrappek`; check_cup.py in the same output should show
+`eq_resp_trappek` with nn about 3.0 Å and dr below 0.1 Å (cup intact). Pulls refuse a snapshot with another `--cup-k`.
+
 Analysis, cup check and gas-phase scan, as one job (about a minute). The arguments are the labels in `work_LABEL_NN.csv`:
 ```bash
 cd $TM && sbatch slurm_analyse.sh ct1ns nonect200 solutect200
