@@ -234,6 +234,24 @@ def add_position_restraint(system, indices, ref_nm, pname):
     system.addForce(f)
 
 
+def add_equil_restraints(system, ids, ref_nm, a):
+    """Minimisation/heating/production restraints: all C and N atoms ("kr"); with --cup-k the cup gets its own,
+    stiffer restraint ("kc") to the built geometry instead, so large methanes cannot push the 3.0 A cup open."""
+    if a.cup_k:
+        cap = set(ids["cap"])
+        add_position_restraint(system, [i for i in ids["heavy_dry"] if i not in cap], ref_nm, "kr")
+        add_position_restraint(system, ids["cap"], ref_nm, "kc")
+    else:
+        add_position_restraint(system, ids["heavy_dry"], ref_nm, "kr")
+
+
+def set_equil_restraints(sim, a, kr):
+    """kr in kcal/mol/A^2 (0.5*k convention); the cup gets max(kr, --cup-k) when --cup-k is set."""
+    sim.context.setParameter("kr", kr * K_PER_KCAL_A2)
+    if a.cup_k:
+        sim.context.setParameter("kc", max(kr, a.cup_k) * K_PER_KCAL_A2)
+
+
 def box_lengths_nm(state):
     bv = state.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer)
     return np.array([bv[0][0], bv[1][1], bv[2][2]])
@@ -304,7 +322,7 @@ def save_snapshot(path, st, a):
              vel=st.getVelocities(asNumpy=True).value_in_unit(unit.nanometer / unit.picosecond),
              box=st.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer),
              ml=a.ml, model=a.model if a.ml != "none" else "", cup_lj=a.cup_lj, kr_md=KR_MD,
-             charges=a.charges)
+             charges=a.charges, cup_k=a.cup_k)
     os.replace(path + ".tmp.npz", path)      # atomic: a crash never leaves a half-written snapshot
 
 
@@ -510,6 +528,8 @@ def _done_snapshots(a):
             break
         if (str(z["charges"]) if "charges" in z.files else "am1bcc") != a.charges:
             break
+        if (float(z["cup_k"]) if "cup_k" in z.files else 0.0) != a.cup_k:
+            break
         done.append(f)
     return done
 
@@ -527,7 +547,7 @@ def cmd_equil(a):
     ml_wanted = a.ml
     a.ml = "none"
     top, system, ids = build_system(a)
-    add_position_restraint(system, ids["heavy_dry"], ref, "kr")     # all C and N atoms, as in the paper
+    add_equil_restraints(system, ids, ref, a)                       # all C and N atoms, as in the paper
     dt = 0.002
     integ = mm.LangevinMiddleIntegrator(200 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
     integ.setRandomNumberSeed(a.seed)
@@ -535,10 +555,10 @@ def cmd_equil(a):
     sim.context.setPositions(crd.positions)
     if crd.boxVectors is not None:
         sim.context.setPeriodicBoxVectors(*crd.boxVectors)
-    sim.context.setParameter("kr", KR_MIN * K_PER_KCAL_A2)
+    set_equil_restraints(sim, a, KR_MIN)
     sim.minimizeEnergy(maxIterations=5000)                       # OpenMM L-BFGS (paper: steepest descent)
     sim.context.setVelocitiesToTemperature(200 * unit.kelvin, a.seed)
-    sim.context.setParameter("kr", KR_MD * K_PER_KCAL_A2)
+    set_equil_restraints(sim, a, KR_MD)
     heat1_ps, heat2_ps = (2.0, 2.5) if a.quick else (20.0, 25.0)
     n = 20
     per = int(round(heat1_ps / n / dt))
@@ -564,7 +584,7 @@ def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
     """Switch to the production Hamiltonian (or rebuild it on resume) and write the snapshots."""
     if resume_from:
         top, system, ids = build_system(a)
-        add_position_restraint(system, ids["heavy_dry"], ref, "kr")
+        add_equil_restraints(system, ids, ref, a)
         system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 300 * unit.kelvin, 25))
         dt = 0.002 if a.ml == "none" else (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
         integ = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
@@ -574,7 +594,7 @@ def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
         sim.context.setPeriodicBoxVectors(*z["box"])
         sim.context.setPositions(z["pos"])
         sim.context.setVelocities(z["vel"])
-        sim.context.setParameter("kr", KR_MD * K_PER_KCAL_A2)
+        set_equil_restraints(sim, a, KR_MD)
         print(f"resuming --ml {a.ml} production after {resume_from[-1]} ({len(resume_from)} snapshots kept)", flush=True)
         start = len(resume_from)
         return _equil_snapshots(a, sim, system, ids, dt, start)
@@ -584,7 +604,7 @@ def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
     if a.ml != "none":
         print(f"building the --ml {a.ml} system ...", flush=True)
         top, system, ids = build_system(a)
-        add_position_restraint(system, ids["heavy_dry"], ref, "kr")
+        add_equil_restraints(system, ids, ref, a)
         system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 300 * unit.kelvin, 25))
         dt = (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
         integ = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
@@ -592,7 +612,7 @@ def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
         sim = app.Simulation(top.topology, system, integ, plat, props)
         sim.context.setPeriodicBoxVectors(*st.getPeriodicBoxVectors())
         sim.context.setPositions(st.getPositions())
-        sim.context.setParameter("kr", KR_MD * K_PER_KCAL_A2)
+        set_equil_restraints(sim, a, KR_MD)
         print("ML context created; first ML energy ...", flush=True)
         e0 = sim.context.getState(getEnergy=True).getPotentialEnergy()
         print(f"first ML energy {e0.value_in_unit(unit.kilocalorie_per_mole):.1f} kcal/mol; minimising ...", flush=True)
@@ -602,7 +622,7 @@ def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
               f"{e1.value_in_unit(unit.kilocalorie_per_mole):.1f} kcal/mol", flush=True)
         sim.context.setVelocitiesToTemperature(300 * unit.kelvin, a.seed + 1)
     else:
-        sim.context.setParameter("kr", KR_MD * K_PER_KCAL_A2)
+        set_equil_restraints(sim, a, KR_MD)
 
     return _equil_snapshots(a, sim, system, ids, dt, 0)
 
@@ -643,6 +663,9 @@ def cmd_pull(a):
     snap_q = str(snap["charges"]) if "charges" in snap.files else "am1bcc"
     if snap_q != a.charges:
         sys.exit(f"snapshot was equilibrated with --charges {snap_q}, but this pull asks for --charges {a.charges}")
+    snap_ck = float(snap["cup_k"]) if "cup_k" in snap.files else 0.0
+    if snap_ck != a.cup_k:
+        sys.exit(f"snapshot was equilibrated with --cup-k {snap_ck:g}, but this pull asks for --cup-k {a.cup_k:g}")
     top, system, ids = build_system(a)
     pos, vel, box = snap["pos"], snap["vel"], snap["box"]
     # binding site held in place by a stiff restraint (not frozen); heavy atoms only, because a 1000 kcal/mol/A^2
@@ -661,7 +684,7 @@ def cmd_pull(a):
     dt = (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
     # checkpoint next to the output; a rerun of the same command continues from it (e.g. after a GPU crash)
     chk_path = a.out + ".chk.npz"
-    chk_key = f"{os.path.abspath(a.snapshot)}|{a.ml}|{a.model}|{a.seed}|{20.0 if a.quick else a.ps}|{a.record_dA}|{a.r_start}|{a.r_end}|{a.k}|{dt}|{a.update_fs}|{a.cup_lj}|{a.charges}"
+    chk_key = f"{os.path.abspath(a.snapshot)}|{a.ml}|{a.model}|{a.seed}|{20.0 if a.quick else a.ps}|{a.record_dA}|{a.r_start}|{a.r_end}|{a.k}|{dt}|{a.update_fs}|{a.cup_lj}|{a.charges}" + (f"|cupk{a.cup_k:g}" if a.cup_k else "")
     chk = None
     if os.path.exists(chk_path):
         chk = np.load(chk_path)
@@ -764,6 +787,10 @@ def main():
             s.add_argument("--ml", default="none", choices=["none", "solute", "all"])
             s.add_argument("--seed", type=int, default=1)
             s.add_argument("--quick", action="store_true", help="short smoke test")
+            s.add_argument("--cup-k", dest="cup_k", type=float, default=0.0,
+                           help="equil: restrain the cup to its built geometry with this k (kcal/mol/A^2, 0.5*k "
+                                "convention; e.g. 1000 = as stiff as in the pulls) instead of the paper's k = 20 "
+                                "(0, default). Pulls must give the same value as the snapshot.")
             s.add_argument("--dt", type=float, default=None,
                            help="time step in fs for ML production and pulls (default 1.0; 0.5 for --ml all)")
     c = sub.choices["check"]
