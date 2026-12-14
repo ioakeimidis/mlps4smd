@@ -28,7 +28,7 @@ def load(system, label):
     return col("r0_A"), col("dG_kcal"), col("sd_kcal"), col("waters_within_3p4A")
 
 
-def figure(series, fname, suptitle, show_si=False, waters=True):
+def figure(series, fname, suptitle, show_si=False, waters=True, out=OUT):
     nrow = 2 if waters else 1
     fig, axes = plt.subplots(nrow, 2, figsize=(9.5, 6.4 if waters else 3.9), sharex=True,
                              sharey="row", squeeze=False,
@@ -69,10 +69,10 @@ def figure(series, fname, suptitle, show_si=False, waters=True):
         a.set_xlabel("N···N spring centre r0 (Å)  →  pull direction")
     fig.suptitle(suptitle, color=INK, fontsize=12, x=0.01, ha="left")
     fig.tight_layout(w_pad=3)
-    os.makedirs(OUT, exist_ok=True)
-    fig.savefig(os.path.join(OUT, fname))
+    os.makedirs(out, exist_ok=True)
+    fig.savefig(os.path.join(out, fname))
     plt.close(fig)
-    print("wrote", os.path.join(OUT, fname))
+    print("wrote", os.path.join(out, fname))
 
 
 # 1. Main result: force field vs MACE-OFF23 on the solute, corrected cup, RESP charges, 20 x 200 ps each
@@ -95,3 +95,8 @@ figure([("none1ns", "old cup, AM1-BCC charges", ORANGE, "--"),
 figure([("ct1ns", "20 × 1 ns", BLUE, "-"),
         ("nonect200", "20 × 200 ps", ORANGE, "--")],
        "fig3_pull_speed.png", "Force field, corrected cup: effect of pull speed", waters=False)
+# 3 (RESP). The same check with RESP charges: resp1ns and nonresp200 start from the same eq_resp1ns snapshots
+figure([("resp1ns", "20 × 1 ns", BLUE, "-"),
+        ("nonresp200", "20 × 200 ps", ORANGE, "--")],
+       "fig3_pull_speed_resp.png", "Force field, corrected cup, RESP charges: effect of pull speed", waters=False,
+       out=HERE)
