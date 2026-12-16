@@ -122,9 +122,51 @@ Readings (Claude, 2026-12-13). These correct the round-6 reading above:
   2. The shape of MACE's NH3···NCCH3 curve. It is more repulsive at 2.8 Å (+1.55 vs −0.88 RESP), and it has no attraction beyond about 5.5 Å (0.00 vs −0.32 at 6 Å), which the force field still provides while the probe desolvates in the pocket.
   Slower MACE pulls in R10_100 would separate (1) from (2).
 
+## Round 7: 60 RESP pulls and large rigid methanes (`resp1ns+resp1nsb+resp1nsc`, `resptrappek`; analysed 2026-12-15)
+Force field, RESP charges, paper protocol (1 ns production, 20 x 1 ns pulls per set). `resp1nsb`/`resp1nsc` are independent equilibrations (seeds 2/3) of the corrected cup; `resptrappek` uses the old TraPPE-like methane LJ with the cup held at 1000 kcal/mol/A^2 in equilibration too (`--cup-lj trappe --cup-k 1000`). kcal/mol, A.
+
+| run | system | bound min | barrier | position | top | dissipation |
+|---|---|---|---|---|---|---|
+| resp1ns | R10_100 | 0.69 | 0.43 +/- 0.05 | 3.70 | 1.12 | 0.13 |
+| resp1nsb | R10_100 | 0.65 | 0.36 +/- 0.06 | 3.65 | 1.01 | 0.07 |
+| resp1nsc | R10_100 | 0.71 | 0.39 +/- 0.05 | 3.70 | 1.10 | 0.10 |
+| **pooled 60** | R10_100 | **0.69** | **0.39 +/- 0.03** | **3.68** | **1.08** | 0.10 |
+| resptrappek | R10_100 | 0.41 | 1.14 +/- 0.07 | 4.00 | 1.55 | 0.18 |
+| SI Table S6 | R10_100 | 0.58 | 0.56 | ~4.0 | 1.15 | |
+| resp1ns | R10_080 | 0.24 | 0.36 +/- 0.03 | 4.65 | 0.60 | 0.10 |
+| resp1nsb | R10_080 | 0.22 | 0.28 +/- 0.04 | 4.41 | 0.50 | 0.04 |
+| resp1nsc | R10_080 | 0.27 | 0.31 +/- 0.04 | 4.41 | 0.58 | 0.10 |
+| **pooled 60** | R10_080 | **0.24** | **0.31 +/- 0.02** | **4.44** | **0.55** | 0.08 |
+| resptrappek | R10_080 | -0.09 | 0.48 +/- 0.06 | 4.99 | 0.39 | 0.13 |
+| SI Table S6 | R10_080 | 0.27 | 0.27 | | 0.54 | |
+
+Cup shape (check_cup): eq_resp_trappek nn 3.05 A, mean shift 0.05 A, pocket in6 3.22 (R10_100) / 3.46 (R10_080) vs built 3.18 / 3.48: rigid and intact. eq_resp1nsb/c match eq_resp1ns (nn 3.05-3.07, shift 0.27).
+
+Readings (Claude, 2026-12-15):
+- **Statistics are not the reason for the small shielding contrast.** Batch-to-batch spread (0.36-0.43 buried, 0.28-0.36 exposed) matches the bootstrap SDs. Pooled contrast (buried minus exposed barrier) is 0.08 +/- 0.04, about 2 SD above zero but well below the SI's 0.29. Energy levels (bound minima, barrier tops) stay within about 0.1 of the SI.
+- **The contrast is set by the cup methanes.** Larger methanes held rigid give a contrast of 0.66 +/- 0.09, overshooting the SI, with the R10_100 barrier at exactly the SI position (4.00 A) but twice the SI height (1.14 vs 0.56), and bound states 0.3 lower. The SI's values lie between our two cup models. Two things changed at once (LJ size/depth and rigidity in equilibration), so the run does not say which matters; pull restraints on the cup are the same (1000) in both.
+- Consequence for the talk: the force field reproduces the SI's levels and the sign of the contrast; its size depends on methane parameters the SI does not fully specify. Cheap next test: an intermediate methane LJ, or ask the authors for their input files.
+
+## ANI-2x gas-phase hydrogen-bond scan (`hbscan --model ani2x`, job 266904; 2026-12-14)
+Same rigid geometries as the MACE hbscan. Well depths, kcal/mol:
+
+| | NH3···N≡C | H2O···N≡C | ratio |
+|---|---|---|---|
+| FF RESP | -2.86 (3.1 A) | -4.75 (3.0 A) | 0.60 |
+| all MACE-OFF23 small | -3.35 (3.2 A) | -4.94 | 0.68 |
+| all ANI-2x | -2.43 (3.3 A) | -4.81 (3.1 A) | 0.51 |
+| `--ml solute` ANI-2x + RESP | -2.43 | -4.75 | 0.51 |
+
+Readings (Claude, 2026-12-15):
+- **The two MLIPs agree on the water-nitrile bond (-4.81 vs -4.94) but disagree on the ammonia-nitrile bond by 0.9 kcal/mol (-2.43 vs -3.35)**, on opposite sides of the RESP force field (-2.86). That is larger than every effect in the SMD profiles, so ML/MM results here are only as good as the MLIP's NH3···NCCH3 curve. A QM reference (toy_model/qm_hbond.py) would decide between them.
+- ANI-2x is more repulsive at short range (+2.87 at 2.8 A vs MACE +1.55, FF -0.88) and its interaction vanishes by 5 A (MACE by 6 A).
+- With ANI on the solute and RESP charges the balance ratio (0.51) equals all-ANI, so an ANI `--ml solute` run would be balanced in this measure.
+
 ## Figures (docs/figures, made by `python docs/plot_profiles.py` from docs/profiles/, the profile CSVs copied from the cluster)
 Shaded bands are ±1 SD over the 500 half-set bootstraps.
 - `fig1_ff_vs_mace.png`: round 6, force field vs MACE on the solute with RESP charges, with the smoothed water count at the nitrile N.
 - `fig1b_ff_vs_mace_am1bcc.png`: the same comparison with AM1-BCC charges (round 4).
 - `fig2_cup_fix_vs_si.png`: force-field baseline with the paper protocol, old vs corrected cup, with the SI Table S6 bound minimum and barrier top.
 - `fig3_pull_speed.png`: force field on the corrected cup, 1 ns vs 200 ps pulls (the ~0.3 kcal/mol speed bias).
+- `fig4_contrast_cup.png`: barrier heights, buried vs exposed, for the SI, our standard cup (60 RESP pulls) and the larger rigid methanes (made by `python docs/plot_slides.py` from the numbers above).
+- `fig5_hbond_ff_mace_ani.png`: gas-phase NH3···NCCH3 curves, force field (RESP) vs MACE-OFF23 small vs ANI-2x (same script).
