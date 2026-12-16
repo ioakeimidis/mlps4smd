@@ -36,7 +36,7 @@ def main():
             continue
         prm = app.AmberPrmtopFile(os.path.join(build, "system.prmtop"))
         ref = np.array(app.AmberInpcrdFile(os.path.join(build, "system.inpcrd")).positions.value_in_unit(unit.angstrom))
-        cap = [a.index for a in prm.topology.atoms() if a.residue.name == "CH4"]
+        cap = [a.index for a in prm.topology.atoms() if a.residue.name == "CH4" and a.name[0] == "C"]  # carbons (all-atom cup too)
         n1 = [a.index for a in prm.topology.atoms() if a.residue.name == "CCN" and a.name == "N1"][0]
         nn0, in0 = cup_stats(ref, cap, n1)
         print(f"\n{build}: built cup  nn {nn0:.2f} A   in6 {in0:.2f} A")

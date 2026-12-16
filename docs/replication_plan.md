@@ -1,0 +1,121 @@
+# Replicating Schmidtke et al. exactly: diagnosis and plan (2026-12-16)
+
+Read docs/paper_protocol_notes.md first (what the paper and SI say). This file says what we think went wrong,
+what was tested locally today, and which runs come next.
+
+## Where we stand
+
+60 RESP pulls of 1 ns (OpenMM, one-site Amber-CT methane, paper protocol) against SI Table S6 at 300 K:
+
+| kcal/mol | R10_100 ours | paper | R10_080 ours | paper |
+|---|---|---|---|---|
+| bound min | 0.69 | 0.58 | 0.24 | 0.27 |
+| top (min + barrier) | 1.08 | 1.15 | 0.55 | 0.54 |
+| barrier | 0.39 +/- 0.03 | 0.56 | 0.31 +/- 0.02 | 0.27 |
+| contrast | 0.08 +/- 0.04 | 0.29 | | |
+
+Five of the six numbers are within 0.1 of the paper, which is about the paper's own noise (Table S6 jumps by
+0.1 between neighbouring temperatures). What does not match is the shielding contrast: our buried pocket is not
+buried enough. Large rigid one-site methanes overshoot it (0.66). So the cup is the prime suspect.
+
+## What was checked today (no cluster needed)
+
+1. **Analysis is not the cause.** Reading min and max off the raw (unsmoothed) RESP profile instead of the
+   smoothed one raises both barriers by ~0.05 (R10_100 0.43 -> 0.50, R10_080 0.35 -> 0.39); the contrast stays
+   at ~0.1.
+2. **Methane probably had hydrogens.** Building the paper's own way (PDB with one C1 per methane, tleap
+   loads a CH4 template with hydrogens) makes tleap add 72 H itself, with H...H contacts down to 1.30 A: the
+   "huge steric collisions" the SI's soft-start minimisation was written for. Together with the RESP charges
+   fitted for methane, this is the most literal reading of the SI.
+3. **The all-atom cup sits between our two one-site cups.** Minimised in sander under the paper's restraints
+   (100 on C/N with only H and water moving, then 10 on C/N with everything moving): nearest C-C 3.01 -> 3.27 A,
+   mean methane shift 0.38 A (CT one-site: ~0.13; TraPPE one-site: ~0.6), nitrile N to its 6 nearest
+   carbons 3.18 -> 3.36 A, nearest methane H 2.6 A from the nitrile N. The hydrogens also cover the N: A0 with
+   all-atom methane is ~1.5-2 A^2 instead of 3.5 (docs/check_a0.py), i.e. more buried, which is the
+   direction needed for a larger R10_100 barrier.
+4. **Nitrile carbon LJ.** GAFF c1 epsilon is 0.21 since 11/2007; Amber 9 (2006) GAFF and Amber99 type C have
+   0.086. The paper-like build now uses 0.086.
+5. **sander conventions, checked with real sander:** the DUMPAVE force column is -2*rk2*(r-r0), so the energy
+   is rk2*(r-r0)^2 and the paper's 5000 equals --k 10000 in smd_openmm.py (0.5*k convention); the work column
+   is cumulative from 0. sander jar=1 switches the full spring on at step 0 with no pre-equilibration (we
+   pre-equilibrate in OpenMM). The old Amber inputs had an atom mask (`@C*,N*`) that real sander rejects;
+   fixed to `(:CH4,CCN,NH3)&!@H=` (22 atoms with 18 methanes).
+6. **sander speed on the user's Mac:** 19 ns/day serial at 2 fs (3,847 atoms), so a 1 ns pull at 1 fs is
+   ~2.8 h per core and the whole protocol for one system ~60 core-hours. The full chain
+   (run_amber_protocol.sh, QUICK=1) ran end to end today.
+
+Smaller differences kept in mind: pulls at constant pressure in the paper (OpenMM pulls now have --npt),
+restraint reference coordinates (we use the built structure; unknown for the paper), Amber 9's fixed default
+random seed (ig=71277) if they never changed it.
+
+## Runs, in order (all 1 ns pulls, 20 per system, R10_100 and R10_080)
+
+| Run | Engine | Hamiltonian | Purpose | Cost |
+|---|---|---|---|---|
+| A | sander | all-atom methane + RESP (CCN, NH3, CH4), c1 eps 0.086 | the literal replica | ~60 core-h per system |
+| B | OpenMM | the same prmtop: --cup-lj prmtop --charges prmtop --k 10000 --npt | engine check: B must match A | ~1 GPU-h per system |
+| C | OpenMM | B + --ml solute (MACE, mechanical) | ML baseline on the validated system | ~4 GPU-h per pull |
+| D | OpenMM | B + --ml solute --embed electrostatic (MACE + EMLE) | MACE solute with polarisable, QM-trained electrostatics | ~4+ GPU-h per pull |
+
+A and B give the validation: if A matches Table S6, the protocol is reproduced; if B matches A, OpenMM is a
+faithful engine and every ML run is comparable. If A still misses, the questions below decide the next change.
+C and D at 20 pulls x 2 systems are ~160 GPU-h each; start with 10 pulls per system.
+
+## Electrostatic embedding (run D): what it is and is not
+
+Mechanical embedding (all our ML runs so far): MACE gives acetonitrile + ammonia; their electrostatics with
+water come from fixed force-field charges. Electrostatic embedding with EMLE (emle-engine; Zinovjev et al.,
+JCTC 2024): MACE still gives the solute's own energy, but the solute-water electrostatics come from a model
+trained on QM/MM energies, which predicts the solute's charge density and lets the water polarise it. It does
+NOT make MACE itself see the water (only --ml all does that). Implemented in toy_model/emle_embed.py,
+switched on with --embed electrostatic; untested until the check below runs on the cluster. EMLE's default
+model covers H, C, N, O, S.
+
+## Questions for the corresponding author
+
+1. Methane: all-atom CH4 (C plus 4 H) with RESP charges? Which atom types (CT/HC?) and charge values?
+2. Which atom types were assigned to the nitrile C and N and to ammonia ("manually assigned")?
+3. RESP details: Gaussian HF/6-31G* on optimised geometries, one conformation, standard two-stage fit?
+4. During the pulls the binding site was "constrained": belly (ibelly) or positional restraints? If
+   restraints, what weight, and referenced to the built structure or to each snapshot?
+5. Restraint reference coordinates during heating and production: the built structure or the previous stage?
+6. sander or pmemd; time step and SHAKE; non-bonded cut-off?
+7. jar=1 with rk2 = 5000 straight from each snapshot (no spring equilibration)? Random seed (ig)?
+8. Analysis: were dG_min and dG_max read off the raw Jarzynski profile or a smoothed / bootstrap-averaged
+   one? What is the "maximum" for R10_080, which the SI also describes as having no transition state?
+9. Could they share the inputs for R10_100 and R10_080 (prmtop/inpcrd, mdin files, DISANG)?
+
+## Commands
+
+Step 0, RESP for methane (on phoenix, where resp_charges.py ran before; seconds):
+
+    python resp_charges.py
+
+It now also fits CH4 and writes resp_charges.json with CCN, NH3 and CH4. Copy resp_charges.json into
+toy_model/ on the Mac.
+
+Step 1, build both paper-like systems (Mac, conda env mlps4smd-amber):
+
+    cd ~/mlps4smd/toy_model && conda activate mlps4smd-amber && METHANE=aa RESP_JSON=resp_charges.json bash build_system.sh system_R10_100.pdb R10_100_aa && METHANE=aa RESP_JSON=resp_charges.json bash build_system.sh system_R10_080.pdb R10_080_aa
+
+Step 2, run A (sander), one system at a time on the Mac (or on cluster CPUs with an AmberTools env):
+
+    cd ~/mlps4smd/toy_model && conda activate mlps4smd-amber && NPAR=6 bash run_amber_protocol.sh build_R10_100_aa
+
+Step 3, run B (OpenMM), from inside build_R10_100_aa on the cluster (same for R10_080_aa):
+
+    sbatch -J eq_aa ../slurm_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd --ml none --cup-lj prmtop --charges prmtop --outdir eq_aa
+    sbatch -J pull_aa --array=0-19 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml none --cup-lj prmtop --charges prmtop --k 10000 --npt --ps 1000 --snapshot eq_aa/snap_SNAP.npz --out work_aa_SNAP.csv --seed 1SNAP
+
+Step 4, EMLE environment and checks (cluster; a clone, so the working envs stay as they are):
+
+    . /etc/profile; module load anaconda/2025.06; conda create -y -n openmmml-emle --clone openmmml-mace && conda activate openmmml-emle && $CONDA_PREFIX/bin/python -m pip install emle-engine --only-binary=:all:
+
+Then, from inside the existing build_R10_100 folder (the one-site build: the gas-phase checks do not involve
+the cup, and there the hbscan column labels are right):
+
+    CONDA_ENV=openmmml-emle sbatch -J chk_emle ../slurm_openmm_gpu.sh check --prmtop system.prmtop --inpcrd system.inpcrd --modes solute --embed electrostatic --charges resp
+    CONDA_ENV=openmmml-emle sbatch -J hb_emle ../slurm_openmm_gpu.sh hbscan --prmtop system.prmtop --inpcrd system.inpcrd --embed electrostatic
+
+The check must print "force check PASSED"; hbscan prints the water...nitrile well with EMLE next to
+all-MACE (-4.94) and FF RESP (-4.75).
