@@ -22,7 +22,8 @@ cat > pull_$ID/dist.RST <<EOF
   nstep1=0, nstep2=$NSTEPS,
 /
 EOF
-cp pull.in pull_$ID/pull.in
+# fixed seed per pull (ig=-1 takes the clock, and array tasks can start in the same second)
+sed "s/ig=-1/ig=$((7000 + 10#$ID))/" pull.in > pull_$ID/pull.in
 cd pull_$ID
 $SANDER -O -i pull.in -o pull.out -p ../$P -c ../$START -r pull.rst7 -ref ../$START
 echo "pull $ID done: pull_$ID/work.dat"
