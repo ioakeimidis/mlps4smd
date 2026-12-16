@@ -3,7 +3,7 @@ heating 200 -> 250 K, 20 ps, constant volume, restraint 10 kcal/mol/A^2
   imin=0, irest=0, ntx=1, nstlim=10000, dt=0.002,
   ntc=2, ntf=2, cut=8.0, ntb=1,
   ntt=3, gamma_ln=6.0, ig=-1, tempi=200.0, temp0=250.0,
-  ntr=1, restraint_wt=10.0, restraintmask='(:CH4,CCN,NH3)&(@C*,N*)',
+  ntr=1, restraint_wt=10.0, restraintmask='(:CH4,CCN,NH3)&!@H=',
   ntpr=500, ntwr=10000, nmropt=1,
  /
  &wt type='TEMP0', istep1=0, istep2=10000, value1=200.0, value2=250.0 /

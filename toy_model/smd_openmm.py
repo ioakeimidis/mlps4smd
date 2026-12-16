@@ -32,11 +32,15 @@ KR_MIN, KR_MD = 200.0, 20.0  # kcal/mol/A^2 in the 0.5*k convention (issue #29: 
 # One-site methane LJ (Rmin/2 in A, epsilon in kcal/mol). The SI says vdW parameters came from manually assigned
 # Amber atom types; for a methane carbon that is CT (= GAFF c3). The TraPPE-like values in the prmtop push the
 # 3.0 A cup apart (+244 kcal/mol cup-cup LJ, ~0.6 A outward under the production restraint; issue #29).
-CUP_LJ = {"ct": (1.9080, 0.1094), "trappe": (2.0934, 0.2941)}
+# "prmtop": keep the prmtop's own methane parameters; required for the all-atom methane cup
+# (build_system.sh METHANE=aa: CH4 with hydrogens, GAFF c3/hc = Amber99 CT/HC, as the SI suggests).
+CUP_LJ = {"ct": (1.9080, 0.1094), "trappe": (2.0934, 0.2941), "prmtop": None}
 # Solute partial charges (e). am1bcc: keep the prmtop's (antechamber AM1-BCC). resp: HF/6-31G* two-stage RESP
 # from resp_charges.py (2026-12-13, the paper's charge model; issue #29), rounded to 3 decimals with the
 # rounding residue (0.001 e) put on C3 / N1 so each molecule stays neutral.
-CHARGES = {"am1bcc": None,
+# "prmtop": keep the prmtop charges (same as am1bcc for the old builds; use it for builds whose prmtop already
+# carries RESP charges, build_system.sh RESP_JSON=...).
+CHARGES = {"am1bcc": None, "prmtop": None,
            "resp": {"CCN": {"N1": -0.511, "C2": 0.449, "C3": -0.412, "H4": 0.158, "H5": 0.158, "H6": 0.158},
                     "NH3": {"N1": -1.101, "H2": 0.367, "H3": 0.367, "H4": 0.367}}}
 KJ_PER_KCAL = 4.184
@@ -68,7 +72,7 @@ def build_mm_system(prmtop_file, cutoff_A=8.0, nonbonded=app.PME):
 def classify(topology):
     """Atom indices by residue name. Uses residue and atom NAMES, not elements
     (the one-site methane has no proper element in the prmtop)."""
-    d = dict(cap=[], ccn=[], nh3=[], heavy_dry=[], water=[], water_O=[], nitN=None, ammN=None)
+    d = dict(cap=[], cap_all=[], ccn=[], nh3=[], heavy_dry=[], water=[], water_O=[], nitN=None, ammN=None)
     for res in topology.residues():
         for at in res.atoms():
             if res.name in ("WAT", "HOH"):
@@ -77,7 +81,11 @@ def classify(topology):
                     d["water_O"].append(at.index)
                 continue
             if res.name == "CH4":
-                d["cap"].append(at.index); d["heavy_dry"].append(at.index)
+                # "cap" = methane carbons (restraints, geometry checks); "cap_all" adds the hydrogens of an
+                # all-atom methane. For the one-site methane both are the same list.
+                d["cap_all"].append(at.index)
+                if at.name[0] == "C":
+                    d["cap"].append(at.index); d["heavy_dry"].append(at.index)
             elif res.name == "CCN":
                 d["ccn"].append(at.index)
                 if at.name[0] in "CN": d["heavy_dry"].append(at.index)
@@ -91,7 +99,8 @@ def classify(topology):
     assert d["cap"] and d["nitN"] is not None and d["ammN"] is not None, \
         "Could not find residues CH4 / CCN / NH3 with atom N1 in the topology"
     d["ml_solute"] = d["ccn"] + d["nh3"]
-    d["ml_all"] = sorted(set(range(topology.getNumAtoms())) - set(d["cap"]))
+    d["ml_all"] = sorted(set(range(topology.getNumAtoms())) - set(d["cap_all"]))
+    d["aa_cup"] = len(d["cap_all"]) > len(d["cap"])
     return d
 
 
@@ -145,6 +154,8 @@ def _cup_lj_force(mm_system, cap, others, cutoff_nm):
 
 def set_cup_lj(system, cap, choice):
     """Give the one-site methanes the LJ parameters CUP_LJ[choice] (before any ML force is added)."""
+    if CUP_LJ[choice] is None:
+        return
     rmin_half, eps = CUP_LJ[choice]
     sig = 2 * rmin_half / 2 ** (1 / 6) * unit.angstrom
     nb = [f for f in system.getForces() if isinstance(f, mm.NonbondedForce)][0]
@@ -194,6 +205,12 @@ def build_system(a, nonbonded=app.PME):
     """Return (topology, system, ids) for the Hamiltonian chosen by a.ml and a.model."""
     top, mm_system = build_mm_system(a.prmtop, nonbonded=nonbonded)
     ids = classify(top.topology)
+    if getattr(a, "embed", "mechanical") == "electrostatic" and a.ml != "solute":
+        sys.exit("--embed electrostatic is for --ml solute only")
+    if ids["aa_cup"] and a.cup_lj != "prmtop":
+        sys.exit("this prmtop has all-atom methanes: use --cup-lj prmtop")
+    if ids["aa_cup"] and a.ml == "all":
+        sys.exit("--ml all is not set up for the all-atom methane cup (the cup force assumes uncharged one-site methanes)")
     set_cup_lj(mm_system, ids["cap"], a.cup_lj)
     set_charges(mm_system, top.topology, a.charges)
     if a.ml == "none":
@@ -204,6 +221,9 @@ def build_system(a, nonbonded=app.PME):
     if a.ml == "solute":
         atoms = ids["ml_solute"]
         system = _create_mixed(potential, top.topology, mm_system, atoms, kw)
+        if getattr(a, "embed", "mechanical") == "electrostatic":
+            from emle_embed import add_emle_embedding      # EMLE solute-environment electrostatics (emle_embed.py)
+            add_emle_embedding(system, top.topology, atoms, double=(a.precision == "double"))
     else:   # "all"
         # Not createMixedSystem(mm_system, ...): that adds one exception per ML pair (~10^7 here).
         # Start from an empty System, let openmm-ml add the ML force, then add the cup's LJ back.
@@ -322,7 +342,7 @@ def save_snapshot(path, st, a):
              vel=st.getVelocities(asNumpy=True).value_in_unit(unit.nanometer / unit.picosecond),
              box=st.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer),
              ml=a.ml, model=a.model if a.ml != "none" else "", cup_lj=a.cup_lj, kr_md=KR_MD,
-             charges=a.charges, cup_k=a.cup_k)
+             charges=a.charges, cup_k=a.cup_k, embed=getattr(a, "embed", "mechanical"))
     os.replace(path + ".tmp.npz", path)      # atomic: a crash never leaves a half-written snapshot
 
 
@@ -332,7 +352,7 @@ def cmd_check(a):
     print(f"python {sys.version.split()[0]} on {_pl.node()}")
     print(f"OpenMM {mm.__version__}; platforms: " +
           ", ".join(mm.Platform.getPlatform(i).getName() for i in range(mm.Platform.getNumPlatforms())))
-    for mod in ("openmmml", "openmmtorch", "torch", "torchani", "mace"):
+    for mod in ("openmmml", "openmmtorch", "torch", "torchani", "mace", "emle"):
         try:
             m = __import__(mod); print(f"{mod} {getattr(m, '__version__', '?')}")
         except Exception as e:
@@ -424,7 +444,7 @@ def cmd_scan(a):
     print("Reference point (paper, note 20): MP2 HCN...NH3 about -1.7 kcal/mol at its optimum (BSSE-corrected).")
 
 
-def _gas_energies(a, charges, keep, ml_atoms, frames):
+def _gas_energies(a, charges, keep, ml_atoms, frames, emle=False):
     """Energies (kcal/mol) of the atoms in `keep` for each frame (positions in nm), everything else switched off.
     ml_atoms: atoms put on the MLIP (all interactions among them from the MLIP), or [] for the force field."""
     top, system = build_mm_system(a.prmtop, nonbonded=app.NoCutoff)
@@ -444,6 +464,9 @@ def _gas_energies(a, charges, keep, ml_atoms, frames):
         from openmmml import MLPotential
         system = _create_mixed(MLPotential(a.model), top.topology, system, sorted(ml_atoms),
                                ml_kwargs(a.model, a.precision))
+        if emle:   # zero the ML atoms' charges and embed them in the kept MM charges with EMLE
+            from emle_embed import add_emle_embedding
+            add_emle_embedding(system, top.topology, sorted(ml_atoms), double=True)
     ctx = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("CPU"))
     out = []
     for x in frames:
@@ -492,6 +515,9 @@ def cmd_hbscan(a):
         res[name] = {"FF AM1-BCC": _gas_energies(a, "am1bcc", keep, [], frames),
                      "FF RESP": _gas_energies(a, "resp", keep, [], frames),
                      a.model: _gas_energies(a, "am1bcc", keep, keep, frames)}
+        if a.embed == "electrostatic" and name == "H2O":
+            # acetonitrile on the MLIP, water MM (TIP3P charges), electrostatics from EMLE, LJ from the FF
+            res[name]["EMLE"] = _gas_energies(a, "resp", keep, list(ccn), frames, emle=True)
     for name, title in (("NH3", "NH3...NCCH3, N...N (A)"), ("H2O", "H2O...NCCH3, N...O (A), linear N...H-O")):
         cols = list(res[name])
         print(f"\nGas-phase interaction energy, {title}; kcal/mol relative to {a.distances[-1]:.1f} A")
@@ -505,7 +531,8 @@ def cmd_hbscan(a):
                             ("--ml none, RESP", "FF RESP", "FF RESP"),
                             ("--ml solute, AM1-BCC", a.model, "FF AM1-BCC"),
                             ("--ml solute, RESP", a.model, "FF RESP"),
-                            (f"all on {a.model}", a.model, a.model)):
+                            (f"all on {a.model}", a.model, a.model)) + (
+                           (("--ml solute, EMLE", a.model, "EMLE"),) if a.embed == "electrostatic" else ()):
         print(f"  {lbl:24s} NH3...N {m['NH3'][nh3c]:6.2f}   H2O...N {m['H2O'][h2oc]:6.2f}"
               f"   ratio NH3/H2O {m['NH3'][nh3c] / m['H2O'][h2oc]:5.2f}")
     print("Rigid monomers, one orientation each: compare the columns, not the absolute numbers.")
@@ -663,6 +690,9 @@ def cmd_pull(a):
     snap_q = str(snap["charges"]) if "charges" in snap.files else "am1bcc"
     if snap_q != a.charges:
         sys.exit(f"snapshot was equilibrated with --charges {snap_q}, but this pull asks for --charges {a.charges}")
+    snap_em = str(snap["embed"]) if "embed" in snap.files else "mechanical"
+    if snap_em != a.embed:
+        sys.exit(f"snapshot was equilibrated with --embed {snap_em}, but this pull asks for --embed {a.embed}")
     snap_ck = float(snap["cup_k"]) if "cup_k" in snap.files else 0.0
     if snap_ck != a.cup_k:
         sys.exit(f"snapshot was equilibrated with --cup-k {snap_ck:g}, but this pull asks for --cup-k {a.cup_k:g}")
@@ -679,12 +709,14 @@ def cmd_pull(a):
     spring.addBond(ids["ammN"], ids["nitN"], [])
     spring.setUsesPeriodicBoundaryConditions(True)
     system.addForce(spring)
+    if a.pull_npt:   # SI p. S16: pulls at constant pressure, isotropic scaling (default off: older pulls were NVT)
+        system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 300 * unit.kelvin, 25))
 
     plat, props = make_platform(a)
     dt = (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
     # checkpoint next to the output; a rerun of the same command continues from it (e.g. after a GPU crash)
     chk_path = a.out + ".chk.npz"
-    chk_key = f"{os.path.abspath(a.snapshot)}|{a.ml}|{a.model}|{a.seed}|{20.0 if a.quick else a.ps}|{a.record_dA}|{a.r_start}|{a.r_end}|{a.k}|{dt}|{a.update_fs}|{a.cup_lj}|{a.charges}" + (f"|cupk{a.cup_k:g}" if a.cup_k else "")
+    chk_key = f"{os.path.abspath(a.snapshot)}|{a.ml}|{a.model}|{a.seed}|{20.0 if a.quick else a.ps}|{a.record_dA}|{a.r_start}|{a.r_end}|{a.k}|{dt}|{a.update_fs}|{a.cup_lj}|{a.charges}" + (f"|cupk{a.cup_k:g}" if a.cup_k else "") + ("|npt" if a.pull_npt else "") + ("|emle" if a.embed == "electrostatic" else "")
     chk = None
     if os.path.exists(chk_path):
         chk = np.load(chk_path)
@@ -781,6 +813,9 @@ def main():
         s.add_argument("--precision", default="single", help="MACE only: single (MD) or double")
         s.add_argument("--cup-lj", dest="cup_lj", default="ct", choices=sorted(CUP_LJ),
                        help="methane cup LJ: ct (Amber CT, default since issue #29) or trappe (the prmtop values)")
+        s.add_argument("--embed", default="mechanical", choices=["mechanical", "electrostatic"],
+                       help="--ml solute only: solute-environment electrostatics from fixed FF charges (mechanical, "
+                            "default) or from EMLE (electrostatic; needs emle-engine, see emle_embed.py)")
         s.add_argument("--charges", default="am1bcc", choices=sorted(CHARGES),
                        help="solute charges: am1bcc (the prmtop's, default) or resp (HF/6-31G* RESP, resp_charges.py)")
         if name in ("equil", "pull"):
@@ -819,11 +854,13 @@ def main():
     q.add_argument("--ps", type=float, default=200.0, help="pull length in ps (paper: 1000)")
     q.add_argument("--r-start", dest="r_start", type=float, default=7.0)
     q.add_argument("--r-end", dest="r_end", type=float, default=2.5)
-    q.add_argument("--k", type=float, default=5000.0, help="kcal/mol/A^2, energy 0.5*k*(r-r0)^2 (paper: 5000)")
+    q.add_argument("--k", type=float, default=5000.0, help="kcal/mol/A^2, energy 0.5*k*(r-r0)^2. The paper's 5000 is Amber's rk2 in rk2*(r-r0)^2 (checked with sander 2026-12-16), i.e. --k 10000 here")
     q.add_argument("--ramp-ps", dest="ramp_ps", type=float, default=1.0,
                    help="ps to switch the spring on at r0 = r-start before the pull (no work counted)")
     q.add_argument("--hold-ps", dest="hold_ps", type=float, default=5.0,
                    help="ps of equilibration with the full spring at r0 = r-start before the pull")
+    q.add_argument("--npt", dest="pull_npt", action="store_true",
+                   help="pull at constant pressure (paper, SI p. S16); default NVT as in all pulls before 2026-12-16")
     q.add_argument("--update-fs", dest="update_fs", type=float, default=2.0,
                    help="fs between spring-centre updates (keep well below the ~16 fs spring period)")
     q.add_argument("--record-dA", dest="record_dA", type=float, default=0.02, help="output spacing in r0 (A)")
