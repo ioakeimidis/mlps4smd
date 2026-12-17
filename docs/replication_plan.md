@@ -41,6 +41,15 @@ Readings (Claude, 2026-12-17):
   exact prmtops) separates the model from the engine; if B matches A, the methane model is the cause and
   OpenMM is fine for the MACE runs.
 
+## Answer from the first author (2026-12-17, personal communication)
+
+- Methanes were all-atom ("real methanes with hydrogens"): confirms the all-atom build.
+- The cup was held by "quite heavy" positional restraints during the pulls (not frozen). He remembers a 5 or a
+  2 in the weight but not the zeros (so 500 / 50 or 200 / 20; "heavy" suggests 500 or 200). Our run A used 100.
+- "The signal was sensitive to these factors." Everything else: SI p. S16.
+- Test: same run A equilibration, pulls again with the cup restraint at 500 and at 200
+  (PULL_WT=500 sbatch ../slurm_amber.sh rewt), results in build_R10_*_aa_w500 / _w200.
+
 ## What was checked on 2026-12-16 (no cluster needed)
 
 1. **Analysis is not the cause.** Reading min and max off the raw (unsmoothed) RESP profile instead of the

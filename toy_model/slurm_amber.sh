@@ -5,6 +5,8 @@
 #
 #   sbatch -J am_full ../slurm_amber.sh full                     whole protocol in ONE job, pulls one after another
 #                       (pmemd.cuda on an RTX 3080, 2026-12-17: 20 ps pull ~10 s, so ~3-4 h per system)
+#   PULL_WT=500 sbatch -J am_w500 ../slurm_amber.sh rewt          pulls again from the same prod_*.rst7 with the cup
+#                       restraint at 500 instead of 100, in ../build_TAG_w500 (Schmidtke, 2026-12-17: "quite heavy")
 #   sbatch -J am_quick ../slurm_amber.sh quick                   5-min plumbing test in ../quick_TAG (numbers mean nothing)
 #   sbatch -J am_eq ../slurm_amber.sh equil                  minimise, heat, 1 ns production -> prod_01..20.rst7
 #   sbatch -J am_pull --array=1-20 ../slurm_amber.sh pull    one 1 ns pull per task, from prod_NN.rst7
@@ -41,6 +43,12 @@ echo "$(date) host $(hostname) stage ${1:-?} in $PWD; engine: $(command -v $SAND
 case "$1" in
   full)
     B=$(basename "$PWD"); cd "$TM" && NPAR=1 bash run_amber_protocol.sh "$B" ;;
+  rewt)   # same equilibration, pulls again with another cup restraint: PULL_WT=500 sbatch ../slurm_amber.sh rewt
+    W=${PULL_WT:?set PULL_WT, e.g. PULL_WT=500 sbatch ../slurm_amber.sh rewt}
+    ls prod_20.rst7 >/dev/null || { echo "ERROR: no prod_*.rst7 here: run full first" >&2; exit 1; }
+    R=$(basename "$PWD")_w$W; rm -rf "../$R"; mkdir "../$R"
+    cp system.prmtop system.inpcrd system_solvated.pdb prod_??.rst7 "../$R/"
+    cd "$TM" && SKIP_EQUIL=1 NPAR=1 bash run_amber_protocol.sh "$R" ;;
   quick)
     Q=quick_$(basename "$PWD"); rm -rf "../$Q"; mkdir "../$Q"; cp system.prmtop system.inpcrd system_solvated.pdb "../$Q/"
     cd "$TM" && QUICK=1 NPAR=1 bash run_amber_protocol.sh "$Q" ;;
@@ -53,6 +61,6 @@ case "$1" in
   analyse)
     python3 "$TM"/dump2csv.py pull_*/work.dat
     python3 "$TM"/jarzynski.py pull_*/work.dat.csv --out profile_amber --label "$(basename "$PWD") sander" | tee analyse_amber.out ;;
-  *) echo "usage: sbatch ../slurm_amber.sh full|quick|equil|pull|analyse" >&2; exit 1 ;;
+  *) echo "usage: sbatch ../slurm_amber.sh full|rewt|quick|equil|pull|analyse" >&2; exit 1 ;;
 esac
 echo "$(date) done"
