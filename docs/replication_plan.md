@@ -50,6 +50,30 @@ Readings (Claude, 2026-12-17):
 - Test: same run A equilibration, pulls again with the cup restraint at 500 and at 200
   (PULL_WT=500 sbatch ../slurm_amber.sh rewt), results in build_R10_*_aa_w500 / _w200.
 
+## Cup restraint during the pulls (2026-12-17, Amber pmemd.cuda, same run A snapshots, 20 x 1 ns each)
+
+Restraint on all cup + nitrile atoms (H included), Amber weight w (E = w*dr^2), reference = pull start.
+
+| w | R10_100 min | barrier | top | R10_080 min | barrier | top | contrast |
+|---|---|---|---|---|---|---|---|
+| 100 (run A) | 0.87 | 0.55 +/- 0.06 | 1.42 | 0.30 | 0.37 +/- 0.03 | 0.67 | 0.18 +/- 0.07 |
+| 200 | 0.69 | 0.62 +/- 0.05 | 1.31 | 0.26 | 0.38 +/- 0.04 | 0.64 | 0.24 +/- 0.06 |
+| 500 | 0.77 | 0.55 +/- 0.07 | 1.32 | 0.33 | 0.30 +/- 0.03 | 0.63 | 0.25 +/- 0.08 |
+| SI Table S6 | 0.58 | 0.56 | 1.15 | 0.27 | 0.27 | 0.54 | 0.29 |
+
+Positions: R10_100 3.70-3.79, R10_080 4.08-4.25. Dissipation 0.07-0.21, below kT.
+
+Readings (Claude, 2026-12-17):
+- With all-atom methane and a heavy restraint (w = 500, the author's "5"), the force-field protocol reproduces
+  Table S6 within the paper's own noise (~0.1; Table S6 moves 0.1 between neighbouring temperatures): R10_080
+  0.33/0.30 vs 0.27/0.27, R10_100 barrier 0.55 vs 0.56, contrast 0.25 +/- 0.08 vs 0.29. Only the R10_100 levels
+  stay ~0.2 high (min 0.77 vs 0.58, top 1.32 vs 1.15).
+- Differences between w = 100, 200 and 500 are at the noise level except the contrast trend (0.18 -> 0.25);
+  the all-atom methane was the main change (one-site contrast 0.08).
+- Protocol adopted as the force-field reference: all-atom methane, RESP (CCN, NH3, CH4), w = 500.
+- NOTE for run B: smd_openmm.py pulls restrain the cup CARBONS and nitrile C/N with k = 1000 (0.5*k), i.e.
+  Amber w = 500 on heavy atoms only; methane H are free. So B compares with the w = 500 column, not run A.
+
 ## What was checked on 2026-12-16 (no cluster needed)
 
 1. **Analysis is not the cause.** Reading min and max off the raw (unsmoothed) RESP profile instead of the
