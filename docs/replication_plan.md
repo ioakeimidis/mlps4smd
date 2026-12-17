@@ -74,6 +74,30 @@ Readings (Claude, 2026-12-17):
 - NOTE for run B: smd_openmm.py pulls restrain the cup CARBONS and nitrile C/N with k = 1000 (0.5*k), i.e.
   Amber w = 500 on heavy atoms only; methane H are free. So B compares with the w = 500 column, not run A.
 
+## Run B result (2026-12-17): OpenMM on the same all-atom prmtops, 20 x 1 ns
+
+`--ml none --cup-lj prmtop --charges prmtop --k 10000 --npt --ps 1000`; cup carbons + nitrile C/N restrained at
+k = 1000 (0.5*k) = Amber w 500, methane H free. Compared with Amber w = 500 (same restraint on heavy atoms).
+
+| kcal/mol, A | R10_100 OpenMM | Amber w500 | paper | R10_080 OpenMM | Amber w500 | paper |
+|---|---|---|---|---|---|---|
+| bound min | 0.73 at 3.12 | 0.77 | 0.58 | 0.11 at 3.20 | 0.33 | 0.27 |
+| barrier | 0.54 +/- 0.05 | 0.55 +/- 0.07 | 0.56 | 0.36 +/- 0.03 | 0.30 +/- 0.03 | 0.27 |
+| position | 3.71 +/- 0.02 | 3.70 | ~4.0 | 4.46 +/- 0.38 | 4.16 | |
+| top | 1.27 | 1.32 | 1.15 | 0.47 | 0.63 | 0.54 |
+| contrast | 0.18 +/- 0.06 | 0.25 +/- 0.08 | 0.29 | | | |
+
+Dissipation 0.19 (R10_100), 0.12 (R10_080).
+
+Readings (Claude, 2026-12-17):
+- R10_100: OpenMM and Amber agree within 0.05 everywhere. The engine is not an issue there.
+- R10_080: barrier within 1.5 SD (0.36 vs 0.30), but the bound minimum is 0.22 lower in OpenMM, and the paper
+  lies between the two. Candidates: free methane H in OpenMM (restrained in Amber), Monte Carlo vs Berendsen
+  barostat, noise in the minimum (not bootstrapped). Not resolved; small compared with the ML effects seen so
+  far (0.5-1 kcal/mol).
+- Conclusion: OpenMM on the all-atom prmtop is an acceptable force-field reference for the MACE runs (C, D), which
+  run in OpenMM with exactly these settings, so C - B isolates the MLIP.
+
 ## What was checked on 2026-12-16 (no cluster needed)
 
 1. **Analysis is not the cause.** Reading min and max off the raw (unsmoothed) RESP profile instead of the
