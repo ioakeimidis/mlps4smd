@@ -18,7 +18,30 @@ Five of the six numbers are within 0.1 of the paper, which is about the paper's 
 0.1 between neighbouring temperatures). What does not match is the shielding contrast: our buried pocket is not
 buried enough. Large rigid one-site methanes overshoot it (0.66). So the cup is the prime suspect.
 
-## What was checked today (no cluster needed)
+## Run A result (2026-12-17): Amber, all-atom methane, RESP incl. CH4, c1 epsilon 0.086
+
+pmemd.cuda (module amber/26, RTX 3080, toy_model/slurm_amber.sh full), paper protocol, 20 x 1 ns pulls per
+system, jarzynski.py (500 half-set bootstraps). Dissipation 0.15 (R10_100) and 0.10 (R10_080), well below kT.
+
+| kcal/mol, A | R10_100 run A | OpenMM one-site (60) | paper | R10_080 run A | OpenMM one-site (60) | paper |
+|---|---|---|---|---|---|---|
+| bound min | 0.87 at 3.12 | 0.69 | 0.58 | 0.30 at 3.20 | 0.24 | 0.27 |
+| barrier | **0.55 +/- 0.06** | 0.39 +/- 0.03 | **0.56** | 0.37 +/- 0.03 | 0.31 +/- 0.02 | 0.27 |
+| position | 3.73 +/- 0.04 | 3.68 | ~4.0 | 4.25 +/- 0.21 | 4.44 | |
+| top (min + barrier) | 1.42 | 1.08 | 1.15 | 0.67 | 0.55 | 0.54 |
+| contrast (100 - 080) | **0.18 +/- 0.07** | 0.08 +/- 0.04 | **0.29** | | | |
+
+Readings (Claude, 2026-12-17):
+- The buried barrier now matches the paper (0.55 vs 0.56) and the contrast doubles towards the paper's value
+  (0.18 +/- 0.07 vs 0.29, 1.6 SD apart; the paper's own contrast moves 0.39 -> 0.15 between 280 and 340 K).
+- Not everything improved: the R10_100 levels moved up by ~0.3 (min 0.87 vs 0.58, top 1.42 vs 1.15), the
+  R10_080 barrier is 0.1 high. Bound states sit at the same distance (3.1-3.2 A).
+- Several things changed at once vs the OpenMM one-site runs: methane model, c1 epsilon, engine (pmemd.cuda,
+  Berendsen barostat during pulls, no spring pre-equilibration), restraint details. Run B (OpenMM on these
+  exact prmtops) separates the model from the engine; if B matches A, the methane model is the cause and
+  OpenMM is fine for the MACE runs.
+
+## What was checked on 2026-12-16 (no cluster needed)
 
 1. **Analysis is not the cause.** Reading min and max off the raw (unsmoothed) RESP profile instead of the
    smoothed one raises both barriers by ~0.05 (R10_100 0.43 -> 0.50, R10_080 0.35 -> 0.39); the contrast stays
