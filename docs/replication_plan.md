@@ -215,7 +215,9 @@ Step 3, run B (OpenMM), from inside build_R10_100_aa on the cluster (same for R1
 
 Step 4, EMLE environment and checks (cluster; a clone, so the working envs stay as they are):
 
-    . /etc/profile; module load anaconda/2025.06; conda create -y -n openmmml-emle --clone openmmml-mace && conda activate openmmml-emle && $CONDA_PREFIX/bin/python -m pip install emle-engine --only-binary=:all:
+    . /etc/profile; module load anaconda/2025.06; conda create -y -n openmmml-emle --clone openmmml-mace && conda activate openmmml-emle && $CONDA_PREFIX/bin/python -m pip install --no-deps "git+https://github.com/chemle/emle-engine.git" && $CONDA_PREFIX/bin/python -c "import torch, openmm; from emle.models import EMLE; EMLE(); print('torch', torch.__version__, 'openmm', openmm.__version__, 'EMLE OK')"
+
+(emle-engine is not on PyPI: install from GitHub; --no-deps keeps torch 2.5.1. A missing dependency shows up in the import test.)
 
 Then, from inside the existing build_R10_100 folder (the one-site build: the gas-phase checks do not involve
 the cup, and there the hbscan column labels are right):
