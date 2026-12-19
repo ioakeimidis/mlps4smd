@@ -98,6 +98,32 @@ Readings (Claude, 2026-12-17):
 - Conclusion: OpenMM on the all-atom prmtop is an acceptable force-field reference for the MACE runs (C, D), which
   run in OpenMM with exactly these settings, so C - B isolates the MLIP.
 
+## Run C result (2026-12-19): MACE-OFF23 small on the solute, mechanical embedding, same prmtops as run B
+
+10 x 1 ns pulls per system (even snapshots of eq_aa_solute), --k 10000 --npt, RESP from the prmtop;
+analysis `SUFFIX=_aa sbatch slurm_analyse.sh aa aasolute`; profiles in docs/profiles/*/profile_aasolute.csv.
+Values read from the profile CSVs (dG relative to 7.0 A; waters within 3.4 A of the nitrile N in brackets):
+
+| | well | barrier top | top - well | dissipation |
+|---|---|---|---|---|
+| R10_100 FF (run B) | 0.67 at 3.1 A (0 waters) | 1.29 at 3.7 A | 0.62 (jarzynski.py 0.54 +/- 0.05) | 0.19 |
+| R10_100 MACE | -0.51 at 4.4 A (0.9 waters) | 0.29 at 5.5 A | 0.80 +/- ~0.1 | 0.27 |
+| R10_080 FF (run B) | 0.09 at 3.2 A (1.0) | 0.47 at 4.1 A | 0.38 (jarzynski.py 0.36 +/- 0.03) | 0.12 |
+| R10_080 MACE | -0.53 at 3.7 A (1.5 waters) | 0.36 at 5.5 A | 0.89 (jarzynski.py 0.85 +/- 0.10) | 0.06 |
+
+Readings:
+- The 200 ps result (round 6) holds with slow pulls and low dissipation (0.27 < kT): with MACE the buried
+  pocket has no contact well; contact at 3.2-3.5 A sits at +0.6 kcal/mol. jarzynski.py reports "no barrier"
+  for R10_100 MACE only because it searches the bound state at r0 <= 3.6 A; the well is at 4.4 A.
+- With MACE both pockets look alike: a top at ~5.5 A in both, then a well of about -0.5 at 3.7-4.4 A with
+  the nitrile water still present (water-bridged or shared). Top minus well: 0.80 vs 0.89, so the shielding
+  contrast is about -0.1 +/- 0.15 (FF 0.18 +/- 0.06, SI 0.29): MACE in mechanical embedding erases it.
+- Gas phase (same job): MACE binds NH3...N more strongly than the FF at 4.0-4.5 A (-1.62/-1.04 vs
+  -1.16/-0.75) and at 3.2 A, is softer at 2.6 A (6.4 vs 9.7) and is zero beyond 6 A. The extra attraction at
+  4-4.5 A acts through the water that sits on the nitrile, which the MLIP does not see (mechanical
+  embedding): a candidate cause of the water-bridged well (hypothesis). Run D (EMLE) and --ml all test it.
+- 10 pulls (not 20); uncertainties from the profile SD, ~0.1 kcal/mol per point.
+
 ## What was checked on 2026-12-16 (no cluster needed)
 
 1. **Analysis is not the cause.** Reading min and max off the raw (unsmoothed) RESP profile instead of the
