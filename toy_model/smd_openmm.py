@@ -17,6 +17,8 @@ Stages (see README_mlmm.md for the order and the exact commands):
   pull  : one steered pull of the ammonia N towards the nitrile N from one snapshot; writes work vs r0
 
 Add --quick to equil or pull for a short smoke test that prints ns/day.
+Vacuum: a prmtop without a box (make_vacuum_build.sh: the same cup and solute, no water) runs without periodic
+boundaries, cut-off or barostat; everything else, including the restraints and the pull protocol, is unchanged.
 NOT YET RUN on a real OpenMM / openmm-ml install. Differences from the paper are in README_mlmm.md.
 """
 import argparse, os, sys, time
@@ -77,6 +79,8 @@ def make_platform(a):
 
 def build_mm_system(prmtop_file, cutoff_A=8.0, nonbonded=app.PME):
     top = app.AmberPrmtopFile(prmtop_file)
+    if top.topology.getPeriodicBoxVectors() is None:
+        nonbonded = app.NoCutoff                 # vacuum build (make_vacuum_build.sh): no box, no PME
     if nonbonded == app.NoCutoff:
         # otherwise MACE/ANI see the prmtop box in the topology and run periodic anyway
         top.topology.setPeriodicBoxVectors(None)
@@ -222,6 +226,9 @@ def build_system(a, nonbonded=app.PME):
     """Return (topology, system, ids) for the Hamiltonian chosen by a.ml and a.model."""
     top, mm_system = build_mm_system(a.prmtop, nonbonded=nonbonded)
     ids = classify(top.topology)
+    ids["vacuum"] = not ids["water"] and not mm_system.usesPeriodicBoundaryConditions()
+    if ids["vacuum"] and a.ml == "all":
+        sys.exit("--ml all is not set up for a vacuum build")
     # --ml none ignores --embed: equil heats with the force field first (a.ml = "none") for every mode
     if getattr(a, "embed", "mechanical") == "electrostatic" and a.ml == "all":
         sys.exit("--embed electrostatic is for --ml solute only")
@@ -291,7 +298,10 @@ def set_equil_restraints(sim, a, kr):
         sim.context.setParameter("kc", max(kr, a.cup_k) * K_PER_KCAL_A2)
 
 
-def box_lengths_nm(state):
+def box_lengths_nm(state, ids=None):
+    """Box edge lengths; for a vacuum system a huge box, so that min_image changes nothing."""
+    if ids is not None and ids.get("vacuum"):
+        return np.full(3, 1.0e6)
     bv = state.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer)
     return np.array([bv[0][0], bv[1][1], bv[2][2]])
 
@@ -305,7 +315,9 @@ def nn_distance_nm(x, ids, L):
 
 
 def n_water_near(x, ids, L, cut_nm=0.34):
-    dv = min_image(x[np.array(ids["water_O"])] - x[ids["nitN"]], L)
+    if not ids["water_O"]:
+        return 0
+    dv =min_image(x[np.array(ids["water_O"])] - x[ids["nitN"]], L)
     return int(np.sum(np.linalg.norm(dv, axis=1) < cut_nm))
 
 
@@ -361,7 +373,8 @@ def save_snapshot(path, st, a):
              vel=st.getVelocities(asNumpy=True).value_in_unit(unit.nanometer / unit.picosecond),
              box=st.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer),
              ml=a.ml, model=a.model if a.ml != "none" else "", cup_lj=a.cup_lj, kr_md=KR_MD,
-             charges=a.charges, cup_k=a.cup_k, embed=getattr(a, "embed", "mechanical"))
+             charges=a.charges, cup_k=a.cup_k, embed=getattr(a, "embed", "mechanical"),
+             vacuum=bool(getattr(a, "vacuum", False)))
     os.replace(path + ".tmp.npz", path)      # atomic: a crash never leaves a half-written snapshot
 
 
@@ -595,6 +608,7 @@ def cmd_equil(a):
     ml_wanted = a.ml
     a.ml = "none"
     top, system, ids = build_system(a)
+    a.vacuum = ids["vacuum"]
     add_equil_restraints(system, ids, ref, a)                       # all C and N atoms, as in the paper
     dt = 0.002
     integ = mm.LangevinMiddleIntegrator(200 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
@@ -613,17 +627,22 @@ def cmd_equil(a):
     for i in range(n):                                           # 200 -> 250 K, constant volume
         integ.setTemperature((200 + 50 * (i + 1) / n) * unit.kelvin)
         sim.step(per)
-    system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 250 * unit.kelvin, 25))
-    sim.context.reinitialize(preserveState=True)
+    if not ids["vacuum"]:
+        system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 250 * unit.kelvin, 25))
+        sim.context.reinitialize(preserveState=True)
     per = int(round(heat2_ps / n / dt))
-    for i in range(n):                                           # 250 -> 300 K, constant pressure
+    for i in range(n):                                           # 250 -> 300 K, constant pressure (vacuum: NVT)
         T = 250 + 50 * (i + 1) / n
         integ.setTemperature(T * unit.kelvin)
-        sim.context.setParameter(mm.MonteCarloBarostat.Temperature(), T * unit.kelvin)
+        if not ids["vacuum"]:
+            sim.context.setParameter(mm.MonteCarloBarostat.Temperature(), T * unit.kelvin)
         sim.step(per)
     st = sim.context.getState(getPositions=True, getVelocities=True, enforcePeriodicBox=False)
-    L = box_lengths_nm(st)
-    print(f"heated with the force field: box {10*L[0]:.1f} x {10*L[1]:.1f} x {10*L[2]:.1f} A", flush=True)
+    if ids["vacuum"]:
+        print("heated with the force field: vacuum, no box", flush=True)
+    else:
+        L = box_lengths_nm(st)
+        print(f"heated with the force field: box {10*L[0]:.1f} x {10*L[1]:.1f} x {10*L[2]:.1f} A", flush=True)
     a.ml = ml_wanted
     return _equil_production(a, ref, plat, props, heated=(sim, system, ids, integ, st, dt))
 
@@ -632,14 +651,17 @@ def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
     """Switch to the production Hamiltonian (or rebuild it on resume) and write the snapshots."""
     if resume_from:
         top, system, ids = build_system(a)
+        a.vacuum = ids["vacuum"]
         add_equil_restraints(system, ids, ref, a)
-        system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 300 * unit.kelvin, 25))
+        if not ids["vacuum"]:
+            system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 300 * unit.kelvin, 25))
         dt = 0.002 if a.ml == "none" else (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
         integ = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
         integ.setRandomNumberSeed(a.seed + 100 + len(resume_from))
         sim = app.Simulation(top.topology, system, integ, plat, props)
         z = np.load(resume_from[-1])
-        sim.context.setPeriodicBoxVectors(*z["box"])
+        if not ids["vacuum"]:
+            sim.context.setPeriodicBoxVectors(*z["box"])
         sim.context.setPositions(z["pos"])
         sim.context.setVelocities(z["vel"])
         set_equil_restraints(sim, a, KR_MD)
@@ -653,12 +675,14 @@ def _equil_production(a, ref, plat, props, heated=None, resume_from=()):
         print(f"building the --ml {a.ml} system ...", flush=True)
         top, system, ids = build_system(a)
         add_equil_restraints(system, ids, ref, a)
-        system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 300 * unit.kelvin, 25))
+        if not ids["vacuum"]:
+            system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 300 * unit.kelvin, 25))
         dt = (a.dt if a.dt else DEFAULT_DT_FS[a.ml]) / 1000
         integ = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
         integ.setRandomNumberSeed(a.seed + 1)
         sim = app.Simulation(top.topology, system, integ, plat, props)
-        sim.context.setPeriodicBoxVectors(*st.getPeriodicBoxVectors())
+        if not ids["vacuum"]:
+            sim.context.setPeriodicBoxVectors(*st.getPeriodicBoxVectors())
         sim.context.setPositions(st.getPositions())
         set_equil_restraints(sim, a, KR_MD)
         print("ML context created; first ML energy ...", flush=True)
@@ -688,13 +712,17 @@ def _equil_snapshots(a, sim, system, ids, dt, start):
         sim.step(per); steps_done += per
         st = sim.context.getState(getPositions=True, getVelocities=True, getEnergy=True)
         save_snapshot(os.path.join(a.outdir, f"snap_{s:02d}.npz"), st, a)
-        x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer); L = box_lengths_nm(st)
+        x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer); L = box_lengths_nm(st, ids)
         T = (2 * st.getKineticEnergy() / (unit.MOLAR_GAS_CONSTANT_R *
              (3 * system.getNumParticles() - system.getNumConstraints()))).value_in_unit(unit.kelvin)
-        dens = (sum(system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles()))
-                * 1.66054 / np.prod(L * 10) )
+        if ids["vacuum"]:
+            dens_txt = "vacuum"
+        else:
+            dens = (sum(system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles()))
+                    * 1.66054 / np.prod(L * 10))
+            dens_txt = f"density {dens:.3f} g/cm3"
         print(f"snapshot {s:02d}: N...N {10*nn_distance_nm(x, ids, L):.2f} A, waters within 3.4 A of nitrile N "
-              f"{n_water_near(x, ids, L)}, T {T:.0f} K, density {dens:.3f} g/cm3", flush=True)
+              f"{n_water_near(x, ids, L)}, T {T:.0f} K, {dens_txt}", flush=True)
     el = time.time() - t0
     print(f"production speed: {ns_per_day(steps_done, dt, el):.2f} ns/day ({steps_done*dt:.0f} ps in {el:.0f} s)")
 
@@ -718,6 +746,12 @@ def cmd_pull(a):
     if snap_ck != a.cup_k:
         sys.exit(f"snapshot was equilibrated with --cup-k {snap_ck:g}, but this pull asks for --cup-k {a.cup_k:g}")
     top, system, ids = build_system(a)
+    snap_vac = bool(snap["vacuum"]) if "vacuum" in snap.files else False
+    if snap_vac != ids["vacuum"]:
+        sys.exit(f"snapshot was made {'in vacuum' if snap_vac else 'in water'}, but this prmtop is "
+                 f"{'a vacuum' if ids['vacuum'] else 'a solvated'} build")
+    if ids["vacuum"] and a.pull_npt:
+        sys.exit("--npt makes no sense in vacuum (no box); leave it out")
     pos, vel, box = snap["pos"], snap["vel"], snap["box"]
     # binding site held in place by a stiff restraint (not frozen); heavy atoms only, because a 1000 kcal/mol/A^2
     # restraint on the light methyl hydrogens would be a ~7 fs vibration once ML removes their constraints
@@ -728,7 +762,7 @@ def cmd_pull(a):
     spring.addGlobalParameter("ksmd", 0.0)        # switched on gradually below
     spring.addGlobalParameter("r0", r_start)
     spring.addBond(ids["ammN"], ids["nitN"], [])
-    spring.setUsesPeriodicBoundaryConditions(True)
+    spring.setUsesPeriodicBoundaryConditions(not ids["vacuum"])
     system.addForce(spring)
     if a.pull_npt:   # SI p. S16: pulls at constant pressure, isotropic scaling (default off: older pulls were NVT)
         system.addForce(mm.MonteCarloBarostat(1 * unit.bar, 300 * unit.kelvin, 25))
@@ -746,7 +780,8 @@ def cmd_pull(a):
     integ = mm.LangevinMiddleIntegrator(300 * unit.kelvin, 6 / unit.picosecond, dt * unit.picoseconds)
     integ.setRandomNumberSeed(a.seed + (int(chk["c"]) if chk is not None else 0))
     sim = app.Simulation(top.topology, system, integ, plat, props)
-    sim.context.setPeriodicBoxVectors(*box)
+    if not ids["vacuum"]:
+        sim.context.setPeriodicBoxVectors(*box)
     sim.context.setPositions(pos)
     sim.context.setVelocities(vel)
     sim.context.setParameter("kfix", 1000 * K_PER_KCAL_A2)
@@ -775,7 +810,7 @@ def cmd_pull(a):
         st = sim.context.getState(getPositions=True)
         x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer)
         print(f"spring equilibrated at r0 = {a.r_start:.2f} A for {ramp_ps}+{hold_ps} ps: "
-              f"N...N = {10*nn_distance_nm(x, ids, box_lengths_nm(st)):.3f} A", flush=True)
+              f"N...N = {10*nn_distance_nm(x, ids, box_lengths_nm(st, ids)):.3f} A", flush=True)
 
     W = 0.0                                       # kJ/mol
     rows = []
@@ -797,7 +832,7 @@ def cmd_pull(a):
         r0_old = r_start + (r_end - r_start) * c / nchunks
         r0_new = r_start + (r_end - r_start) * (c + 1) / nchunks
         st = sim.context.getState(getPositions=True)
-        x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer); L = box_lengths_nm(st)
+        x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer); L = box_lengths_nm(st, ids)
         r = nn_distance_nm(x, ids, L)
         if c % record_every == 0:
             rows.append((10 * r0_old, W / KJ_PER_KCAL, 10 * r, n_water_near(x, ids, L)))
@@ -806,7 +841,7 @@ def cmd_pull(a):
         sim.context.setParameter("r0", r0_new)
         sim.step(chunk)
     st = sim.context.getState(getPositions=True)
-    x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer); L = box_lengths_nm(st)
+    x = st.getPositions(asNumpy=True).value_in_unit(unit.nanometer); L = box_lengths_nm(st, ids)
     rows.append((10 * r_end, W / KJ_PER_KCAL, 10 * nn_distance_nm(x, ids, L), n_water_near(x, ids, L)))
     np.savetxt(a.out, np.array(rows), delimiter=",", header="r0_A,work_kcal,r_A,n_water_3p4A",
                comments="", fmt=["%.4f", "%.4f", "%.4f", "%d"])

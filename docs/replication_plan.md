@@ -240,3 +240,21 @@ the cup, and there the hbscan column labels are right):
 
 The check must print "force check PASSED"; hbscan prints the water...nitrile well with EMLE next to
 all-MACE (-4.94) and FF RESP (-4.75).
+
+## Run V: the same pulls in vacuum (set up 2026-12-20)
+
+Suggested by the PI: compare force field and MACE without water. With mechanical embedding the suspect is the
+coupling between the MLIP solute and the force-field water; in vacuum there is no water, so the MACE-vs-FF
+difference is the ammonia-nitrile interaction itself (with flexibility and orientation, unlike the rigid hbscan).
+Water minus vacuum then gives the part due to water and embedding.
+
+- Builds: `bash make_vacuum_build.sh R10_100_aa` (and R10_080_aa) copies the mol2/frcmod of the all-atom RESP
+  build and reruns tleap without solvateBox: 100 atoms, no box. Checked 2026-12-20: charges, atom types, masses
+  and LJ identical to the solvated builds for these 100 atoms. Committed: build_R10_*_aa_vac/.
+- smd_openmm.py: a prmtop without a box runs with NoCutoff, no barostat, non-periodic spring; snapshots store
+  `vacuum`, pulls refuse a water/vacuum mismatch and `--npt`. Solvated runs unchanged (same code path).
+  NOT YET RUN on OpenMM (no OpenMM on the Mac): the cluster --quick test below is the first real test.
+- Protocol as run B/C: equil 1 ns, 20 snapshots, pulls 7.0 -> 2.5 A, --k 10000, 1 ns, NVT.
+  Speed UNMEASURED: the FF should be fast; MACE on 10 atoms was overhead-bound at ~6 ns/day in water and may
+  not be much faster in vacuum, so a MACE pull may still take hours.
+- Analysis: `SUFFIX=_aa_vac sbatch slurm_analyse.sh vacnone vacsolute`.

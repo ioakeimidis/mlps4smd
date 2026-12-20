@@ -1,0 +1,14 @@
+source leaprc.gaff
+
+loadamberparams ccn.frcmod
+loadamberparams nh3.frcmod
+loadamberparams ch4.frcmod
+CCN = loadmol2 ccn.mol2
+NH3 = loadmol2 nh3.mol2
+CH4 = loadmol2 ch4.mol2
+sys = loadpdb system.pdb
+check sys
+charge sys
+saveamberparm sys system.prmtop system.inpcrd
+savepdb sys system_vacuum.pdb
+quit
