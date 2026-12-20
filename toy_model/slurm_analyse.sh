@@ -3,6 +3,7 @@
 # Run from toy_model/:   sbatch slurm_analyse.sh            (modes none and solute)
 #                        sbatch slurm_analyse.sh none solute all
 #                        sbatch slurm_analyse.sh resp1ns resp1nsb resp1ns+resp1nsb+resp1nsc   (+ pools labels)
+#                        SUFFIX=_aa sbatch slurm_analyse.sh aa      (folders build_R10_*_aa, the all-atom builds)
 # Output: analyse_JOBID.out here; profile_MODE.* in each build_R10_*/ folder.
 #SBATCH -J analyse
 # iqtc09.q nodes do not mount /g1819work-3 (where /g21people lives): a job there failed at once with exit 0:53.
@@ -25,7 +26,7 @@ TOP=${SLURM_SUBMIT_DIR:-$PWD}
 MODES=("$@"); [ ${#MODES[@]} -eq 0 ] && MODES=(none solute)
 
 for SYS in R10_100 R10_080; do
-  cd "$TOP/build_$SYS" || continue
+  cd "$TOP/build_$SYS${SUFFIX}" || continue
   for ML in "${MODES[@]}"; do
     # A label joined with + (e.g. resp1ns+resp1nsb+resp1nsc) pools the work files of all its parts.
     IFS='+' read -ra PARTS <<< "$ML"

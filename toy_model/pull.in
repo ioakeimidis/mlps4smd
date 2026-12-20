@@ -1,4 +1,4 @@
-steered MD: NH3 N pulled from 7.0 to 2.5 A (Jarzynski), binding site held by restraint
+steered MD: NH3 N pulled 7.0 -> 2.5 A in 1 ns (jar=1, rk2=5000 i.e. E=5000*(r-r0)^2), binding site (cup + nitrile, all atoms) restrained at 100
  &cntrl
   imin=0, irest=1, ntx=5, nstlim=1000000, dt=0.001,
   ntc=2, ntf=2, cut=8.0, ntb=2, ntp=1, pres0=1.0, taup=2.0,

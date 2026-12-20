@@ -1,4 +1,4 @@
-"""RESP charges for acetonitrile (CCN) and ammonia (NH3), the paper's charge model
+"""RESP charges for acetonitrile (CCN), ammonia (NH3) and all-atom methane (CH4), the paper's charge model
 (Schmidtke et al. 2011 SI: RESP), to replace our AM1-BCC charges (issue #29).
 
 Standard Amber RESP recipe:
@@ -10,7 +10,9 @@ Needs, in ONE conda env: AmberTools (`resp` on PATH) and
     python -m pip install pyscf geometric --only-binary=:all:
 Run:  python resp_charges.py            (about a minute on a laptop CPU)
 Test without pyscf:  python resp_charges.py --selftest   (fits ESP of known point charges)
-Atom order matches the prmtop residues CCN (N1 C2 C3 H4 H5 H6) and NH3 (N1 H2 H3 H4).
+Atom order matches the prmtop residues CCN (N1 C2 C3 H4 H5 H6), NH3 (N1 H2 H3 H4) and the all-atom
+methane template of build_system.sh METHANE=aa (C1 H1 H2 H3 H4). The SI (p. S14) fitted RESP for methane
+too, which only makes sense if their methane had hydrogens (docs/paper_protocol_notes.md).
 """
 import argparse, json, os, shutil, subprocess, sys, tempfile
 import numpy as np
@@ -18,7 +20,8 @@ import numpy as np
 BOHR = 0.52917721092           # Angstrom per bohr
 MK_RADII = {1: 1.20, 6: 1.50, 7: 1.50, 8: 1.40}   # Merz-Kollman radii (Angstrom)
 AM1BCC = {"CCN": [-0.376, 0.209, -0.045, 0.071, 0.071, 0.071],   # read from our prmtop
-          "NH3": [-1.010, 0.337, 0.337, 0.337]}
+          "NH3": [-1.010, 0.337, 0.337, 0.337],
+          "CH4": [-0.1088, 0.0267, 0.0267, 0.0267, 0.0267]}               # antechamber -c bcc, 2026-12-16
 
 # starting geometries (Angstrom); the HF/6-31G* optimisation refines them
 MOLS = {
@@ -32,6 +35,11 @@ MOLS = {
                     [-0.470, -0.813, -0.271]],
             # no methyl group: one stage, the three H equivalent
             "stage1": [0, 0, 2, 2], "stage2": None},
+    "CH4": {"names": ["C1", "H1", "H2", "H3", "H4"], "Z": [6, 1, 1, 1, 1],
+            "xyz": [[0, 0, 0], [0.629, 0.629, 0.629], [-0.629, -0.629, 0.629],
+                    [-0.629, 0.629, -0.629], [0.629, -0.629, -0.629]],
+            # stage 1: all free; stage 2: the whole molecule is a methyl-type group, refit with equivalent H
+            "stage1": [0, 0, 0, 0, 0], "stage2": [0, 0, 2, 2, 2]},
 }
 
 

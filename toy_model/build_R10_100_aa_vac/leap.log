@@ -1,0 +1,195 @@
+-I: Adding /Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/dat/leap/prep to search path.
+-I: Adding /Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/dat/leap/lib to search path.
+-I: Adding /Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/dat/leap/parm to search path.
+-I: Adding /Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/dat/leap/cmd to search path.
+-f: Source leap.in.
+
+Welcome to LEaP!
+(no leaprc in search path)
+Sourcing: ./leap.in
+----- Source: /Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/dat/leap/cmd/leaprc.gaff
+----- Source of /Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/dat/leap/cmd/leaprc.gaff done
+Log file: ./leap.log
+Loading parameters: /Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/dat/leap/parm/gaff.dat
+Reading title:
+AMBER General Force Field for organic molecules (Version 1.81, May 2017)
+Loading parameters: ./ccn.frcmod
+Reading force field modification type file (frcmod)
+Reading title:
+Remark line goes here
+Loading parameters: ./nh3.frcmod
+Reading force field modification type file (frcmod)
+Reading title:
+Remark line goes here
+Loading parameters: ./ch4.frcmod
+Reading force field modification type file (frcmod)
+Reading title:
+nitrile carbon epsilon as in Amber 9 / Amber99 type C (GAFF 2007+ uses 0.21)
+Loading Mol2 file: ./ccn.mol2
+Reading MOLECULE named CCN
+Loading Mol2 file: ./nh3.mol2
+Reading MOLECULE named NH3
+Loading Mol2 file: ./ch4.mol2
+Reading MOLECULE named CH4
+Loading PDB file: ./system.pdb
+  total atoms in file: 28
+  Leap added 72 missing atoms according to residue templates:
+       72 H / lone pairs
+Checking 'sys'....
+
+/Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/bin/teLeap: Warning!
+Close contact of 1.491 angstroms between nonbonded atoms H2 and H3
+-------  .R<CH4 1>.A<H2 3> and .R<CH4 3>.A<H3 4>
+
+/Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/bin/teLeap: Warning!
+Close contact of 1.500 angstroms between nonbonded atoms H4 and H1
+-------  .R<CH4 4>.A<H4 5> and .R<CH4 13>.A<H1 2>
+
+/Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/bin/teLeap: Warning!
+Close contact of 1.407 angstroms between nonbonded atoms H1 and H2
+-------  .R<CH4 4>.A<H1 2> and .R<CH4 10>.A<H2 3>
+
+/Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/bin/teLeap: Warning!
+Close contact of 1.399 angstroms between nonbonded atoms H4 and H2
+-------  .R<CH4 5>.A<H4 5> and .R<CH4 6>.A<H2 3>
+
+/Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/bin/teLeap: Warning!
+Close contact of 1.302 angstroms between nonbonded atoms H2 and H1
+-------  .R<CH4 12>.A<H2 3> and .R<CH4 13>.A<H1 2>
+Checking parameters for unit 'sys'.
+Checking for bond parameters.
+Checking for angle parameters.
+check:  Warnings: 5
+Unit is OK.
+Total unperturbed charge:   0.000200
+Total perturbed charge:     0.000200
+Checking Unit.
+Building topology.
+Building atom parameters.
+Building bond parameters.
+Building angle parameters.
+Building proper torsion parameters.
+Building improper torsion parameters.
+ total 0 improper torsions applied
+Building H-Bond parameters.
+Incorporating Non-Bonded adjustments.
+Not Marking per-residue atom chain types.
+Marking per-residue atom chain types.
+  (Residues lacking connect0/connect1 - 
+   these don't have chain types marked:
+
+	res	total affected
+
+	CCN	1
+	CH4	18
+	NH3	1
+  )
+ (no restraints)
+Writing pdb file: system_vacuum.pdb
+	Quit
+
+Exiting LEaP: Errors = 0; Warnings = 5; Notes = 0.
+ne goes here
+> loadamberparams nh3.frcmod
+Loading parameters: ./nh3.frcmod
+Reading force field modification type file (frcmod)
+Reading title:
+Remark line goes here
+> loadamberparams ch4.frcmod
+Loading parameters: ./ch4.frcmod
+Reading force field modification type file (frcmod)
+Reading title:
+nitrile carbon epsilon as in Amber 9 / Amber99 type C (GAFF 2007+ uses 0.21)
+> CCN = loadmol2 ccn.mol2
+Loading Mol2 file: ./ccn.mol2
+Reading MOLECULE named CCN
+> NH3 = loadmol2 nh3.mol2
+Loading Mol2 file: ./nh3.mol2
+Reading MOLECULE named NH3
+> CH4 = loadmol2 ch4.mol2
+Loading Mol2 file: ./ch4.mol2
+Reading MOLECULE named CH4
+> sys = loadpdb system.pdb
+Loading PDB file: ./system.pdb
+Matching PDB residue names to LEaP variables.
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CH4
+Starting new chain with CCN
+Starting new chain with NH3
+  total atoms in file: 28
+  Leap added 72 missing atoms according to residue templates:
+       72 H / lone pairs
+> check sys
+Checking 'sys'....
+
+/Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/bin/teLeap: Warning!
+Close contact of 1.491 angstroms between nonbonded atoms H2 and H3
+-------  .R<CH4 1>.A<H2 3> and .R<CH4 3>.A<H3 4>
+
+/Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/bin/teLeap: Warning!
+Close contact of 1.500 angstroms between nonbonded atoms H4 and H1
+-------  .R<CH4 4>.A<H4 5> and .R<CH4 13>.A<H1 2>
+
+/Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/bin/teLeap: Warning!
+Close contact of 1.407 angstroms between nonbonded atoms H1 and H2
+-------  .R<CH4 4>.A<H1 2> and .R<CH4 10>.A<H2 3>
+
+/Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/bin/teLeap: Warning!
+Close contact of 1.399 angstroms between nonbonded atoms H4 and H2
+-------  .R<CH4 5>.A<H4 5> and .R<CH4 6>.A<H2 3>
+
+/Users/georgiosioakeimidis/miniforge3/envs/mlps4smd-amber/bin/teLeap: Warning!
+Close contact of 1.302 angstroms between nonbonded atoms H2 and H1
+-------  .R<CH4 12>.A<H2 3> and .R<CH4 13>.A<H1 2>
+Checking parameters for unit 'sys'.
+Checking for bond parameters.
+Checking for angle parameters.
+check:  Warnings: 5
+Unit is OK.
+> charge sys
+Total unperturbed charge:   0.000200
+Total perturbed charge:     0.000200
+> saveamberparm sys system.prmtop system.inpcrd
+Checking Unit.
+Building topology.
+Building atom parameters.
+Building bond parameters.
+Building angle parameters.
+Building proper torsion parameters.
+Building improper torsion parameters.
+ total 0 improper torsions applied
+Building H-Bond parameters.
+Incorporating Non-Bonded adjustments.
+Not Marking per-residue atom chain types.
+Marking per-residue atom chain types.
+  (Residues lacking connect0/connect1 - 
+   these don't have chain types marked:
+
+	res	total affected
+
+	CCN	1
+	CH4	18
+	NH3	1
+  )
+ (no restraints)
+> savepdb sys system_vacuum.pdb
+Writing pdb file: system_vacuum.pdb
+> quit
+	Quit
+
+Exiting LEaP: Errors = 0; Warnings = 5; Notes = 0.
