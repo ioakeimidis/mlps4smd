@@ -28,14 +28,18 @@ HARTREE_TO_KJ = 2625.4996394799
 
 
 class EMLEEmbedding(torch.nn.Module):
-    def __init__(self, ml_idx, mm_idx, atomic_numbers, mm_charges, cutoff_A, periodic, dtype=torch.float32):
+    def __init__(self, ml_idx, mm_idx, atomic_numbers, mm_charges, cutoff_A, periodic, dtype=torch.float32,
+                 device="cpu"):
         super().__init__()
         from emle.models import EMLE
-        self.emle = EMLE(method="electrostatic", cutoff=cutoff_A if periodic else None, dtype=dtype)
-        self.register_buffer("ml_idx", torch.tensor(ml_idx, dtype=torch.long))
-        self.register_buffer("mm_idx", torch.tensor(mm_idx, dtype=torch.long))
-        self.register_buffer("Z", torch.tensor(atomic_numbers, dtype=torch.long))
-        self.register_buffer("q_mm", torch.tensor(mm_charges, dtype=dtype))
+        dev = torch.device(device)
+        # EMLE caches its device and creates tensors on it inside forward(); OpenMM-Torch moves a scripted module
+        # to the GPU without refreshing that cache, so build it on the device it will run on.
+        self.emle = EMLE(method="electrostatic", cutoff=cutoff_A if periodic else None, dtype=dtype, device=dev)
+        self.register_buffer("ml_idx", torch.tensor(ml_idx, dtype=torch.long, device=dev))
+        self.register_buffer("mm_idx", torch.tensor(mm_idx, dtype=torch.long, device=dev))
+        self.register_buffer("Z", torch.tensor(atomic_numbers, dtype=torch.long, device=dev))
+        self.register_buffer("q_mm", torch.tensor(mm_charges, dtype=dtype, device=dev))
         self.periodic = periodic
         # constants live on the module: TorchScript cannot read Python globals such as HARTREE_TO_KJ
         self.hartree_to_kj = float(HARTREE_TO_KJ)
@@ -52,7 +56,7 @@ class EMLEEmbedding(torch.nn.Module):
         return e.sum().to(positions.dtype) * self.hartree_to_kj
 
 
-def add_emle_embedding(system, topology, ml_atoms, cutoff_A=12.0, double=False):
+def add_emle_embedding(system, topology, ml_atoms, cutoff_A=12.0, double=False, device=None):
     """Switch the NonbondedForce charges of `ml_atoms` off and add the EMLE TorchForce. Call after openmm-ml
     has built the mixed system. Returns the TorchForce."""
     import openmm as mm
@@ -74,7 +78,9 @@ def add_emle_embedding(system, topology, ml_atoms, cutoff_A=12.0, double=False):
     Z = [a.element.atomic_number for a in topology.atoms() if a.index in mls]
     assert set(Z) <= {1, 6, 7, 8, 16}, f"EMLE's default model has no parameters for elements {set(Z)}"
     periodic = system.usesPeriodicBoundaryConditions()
-    module = EMLEEmbedding(ml, mm_idx, Z, q, cutoff_A, periodic, torch.float64 if double else torch.float32)
+    if device is None:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    module = EMLEEmbedding(ml, mm_idx, Z, q, cutoff_A, periodic, torch.float64 if double else torch.float32, device)
     f = TorchForce(torch.jit.script(module))
     f.setUsesPeriodicBoundaryConditions(periodic)
     system.addForce(f)

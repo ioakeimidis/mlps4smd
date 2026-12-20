@@ -240,7 +240,8 @@ def build_system(a, nonbonded=app.PME):
         system = _create_mixed(potential, top.topology, mm_system, atoms, kw)
         if getattr(a, "embed", "mechanical") == "electrostatic":
             from emle_embed import add_emle_embedding      # EMLE solute-environment electrostatics (emle_embed.py)
-            add_emle_embedding(system, top.topology, atoms, double=(a.precision == "double"))
+            add_emle_embedding(system, top.topology, atoms, double=(a.precision == "double"),
+                               device="cuda" if a.platform == "CUDA" else "cpu")
     else:   # "all"
         # Not createMixedSystem(mm_system, ...): that adds one exception per ML pair (~10^7 here).
         # Start from an empty System, let openmm-ml add the ML force, then add the cup's LJ back.
@@ -483,7 +484,8 @@ def _gas_energies(a, charges, keep, ml_atoms, frames, emle=False):
                                ml_kwargs(a.model, a.precision))
         if emle:   # zero the ML atoms' charges and embed them in the kept MM charges with EMLE
             from emle_embed import add_emle_embedding
-            add_emle_embedding(system, top.topology, sorted(ml_atoms), double=True)
+            add_emle_embedding(system, top.topology, sorted(ml_atoms), double=True,
+                               device="cuda" if a.platform == "CUDA" else "cpu")
     ctx = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("CPU"))
     out = []
     for x in frames:
