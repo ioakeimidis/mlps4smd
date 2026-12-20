@@ -25,6 +25,23 @@ import openmm as mm
 import openmm.app as app
 from openmm import unit
 
+
+def _torchani_compat():
+    """NNPOps 0.6 (imported by openmm-ml's MACE and ANI potentials) needs torchani.models.BuiltinModel at import
+    time, only as a type annotation of OptimizedTorchANI.__init__. torchani >= 2.7 (required by emle-engine in env
+    openmmml-emle) no longer has it. Give it a stand-in so NNPOps imports; MACE uses only NNPOps' neighbour list.
+    No-op with torchani 2.2.x (env openmmml-mace) or without torchani. Do not use --model ani2x in openmmml-emle."""
+    try:
+        import torchani.models as _tm
+    except ImportError:
+        return
+    if not hasattr(_tm, "BuiltinModel"):
+        import torch
+        _tm.BuiltinModel = torch.nn.Module
+
+
+_torchani_compat()
+
 K_PER_KCAL_A2 = 418.4        # kJ/mol/nm^2 per (kcal/mol/A^2)
 # Position restraints are 0.5*k*dr^2 here; Amber's restraint_wt W means W*dr^2, i.e. k = 2W.
 # Paper (SI p. S16): W = 100 for the minimisation, W = 10 for heating and production.
