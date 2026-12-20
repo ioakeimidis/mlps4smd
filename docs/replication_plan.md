@@ -177,6 +177,15 @@ NOT make MACE itself see the water (only --ml all does that). Implemented in toy
 switched on with --embed electrostatic; untested until the check below runs on the cluster. EMLE's default
 model covers H, C, N, O, S.
 
+
+EMLE checks on the cluster (2026-12-20, env openmmml-emle; fixes: NNPOps/torchani stand-in in smd_openmm.py,
+TorchScript constant and device placement in emle_embed.py). emle_debug.py: CPU/GPU, eager/scripted all agree
+(-5.71 kJ/mol). `check --embed electrostatic`: force check PASSED, 3.35 ns/day on an RTX 3080 (1 ns pull ~7 h).
+hbscan with EMLE (job of 2026-12-20): H2O...N well -3.94 kcal/mol at 3.0 A (FF RESP -4.75, all-MACE -4.94,
+FF AM1-BCC -3.76), with a force-field-like long-range tail (-0.46 at 6 A). NH3/H2O balance 0.85, close to the
+AM1-BCC mechanical case (0.89) rather than all-MACE (0.68): MACE+EMLE is not balanced either. EMLE at 2.6 A reads
+0.00 (FF RESP -2.73), unexplained. A QM reference (qm_hbond.py) is needed to say which water well is right.
+
 ## Questions for the corresponding author
 
 1. Methane: all-atom CH4 (C plus 4 H) with RESP charges? Which atom types (CT/HC?) and charge values?
