@@ -37,7 +37,8 @@ class EMLEEmbedding(torch.nn.Module):
         self.register_buffer("Z", torch.tensor(atomic_numbers, dtype=torch.long))
         self.register_buffer("q_mm", torch.tensor(mm_charges, dtype=dtype))
         self.periodic = periodic
-        self.dtype_ = dtype
+        # constants live on the module: TorchScript cannot read Python globals such as HARTREE_TO_KJ
+        self.hartree_to_kj = float(HARTREE_TO_KJ)
 
     def forward(self, positions: torch.Tensor, boxvectors: Optional[torch.Tensor] = None) -> torch.Tensor:
         x = positions.to(self.q_mm.dtype) * 10.0                      # nm -> Angstrom
@@ -48,7 +49,7 @@ class EMLEEmbedding(torch.nn.Module):
             e = self.emle(self.Z, self.q_mm, xyz_qm, xyz_mm, cell, 0, None, True, True)
         else:
             e = self.emle(self.Z, self.q_mm, xyz_qm, xyz_mm, None, 0, None, False, False)
-        return e.sum().to(positions.dtype) * HARTREE_TO_KJ
+        return e.sum().to(positions.dtype) * self.hartree_to_kj
 
 
 def add_emle_embedding(system, topology, ml_atoms, cutoff_A=12.0, double=False):
