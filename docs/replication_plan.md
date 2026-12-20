@@ -219,6 +219,9 @@ compute node, not on portal03: first `srun -p iqtc10_g1819.q --qos=iqtc10_g1819_
     . /etc/profile; module load anaconda/2025.06; conda create -y -n openmmml-emle --clone openmmml-mace && conda activate openmmml-emle && $CONDA_PREFIX/bin/python -m pip install --no-deps "git+https://github.com/chemle/emle-engine.git" && $CONDA_PREFIX/bin/python -c "import torch, openmm; from emle.models import EMLE; EMLE(); print('torch', torch.__version__, 'openmm', openmm.__version__, 'EMLE OK')"
 
 (emle-engine is not on PyPI: install from GitHub; --no-deps keeps torch 2.5.1. A missing dependency shows up in the import test.)
+Then `$CONDA_PREFIX/bin/python -m pip install "torchani==2.8.6" loguru --only-binary=:all:` (emle-engine master needs
+torchani >= 2.7 for torchani.aev.ANIRadial; 2.8.6 keeps torch 2.5.1). Done 2026-12-20 on nodeg16: import test printed
+`torch 2.5.1.post303 cuda True openmm 8.2 EMLE OK` (EMLE downloads its 7 MB model on first use). The setuptools<81 warning is harmless.
 
 Then, from inside the existing build_R10_100 folder (the one-site build: the gas-phase checks do not involve
 the cup, and there the hbscan column labels are right):
