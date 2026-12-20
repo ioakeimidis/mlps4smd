@@ -213,7 +213,8 @@ Step 3, run B (OpenMM), from inside build_R10_100_aa on the cluster (same for R1
     sbatch -J eq_aa ../slurm_openmm_gpu.sh equil --prmtop system.prmtop --inpcrd system.inpcrd --ml none --cup-lj prmtop --charges prmtop --outdir eq_aa
     sbatch -J pull_aa --array=0-19 ../slurm_openmm_gpu.sh pull --prmtop system.prmtop --ml none --cup-lj prmtop --charges prmtop --k 10000 --npt --ps 1000 --snapshot eq_aa/snap_SNAP.npz --out work_aa_SNAP.csv --seed 1SNAP
 
-Step 4, EMLE environment and checks (cluster; a clone, so the working envs stay as they are):
+Step 4, EMLE environment and checks (cluster; a clone, so the working envs stay as they are). Envs are built on a
+compute node, not on portal03: first `srun -p iqtc10_g1819.q --qos=iqtc10_g1819_g21 --gres=gpu:1 -c 4 --mem=16G -t 2:00:00 --pty bash`, then:
 
     . /etc/profile; module load anaconda/2025.06; conda create -y -n openmmml-emle --clone openmmml-mace && conda activate openmmml-emle && $CONDA_PREFIX/bin/python -m pip install --no-deps "git+https://github.com/chemle/emle-engine.git" && $CONDA_PREFIX/bin/python -c "import torch, openmm; from emle.models import EMLE; EMLE(); print('torch', torch.__version__, 'openmm', openmm.__version__, 'EMLE OK')"
 
