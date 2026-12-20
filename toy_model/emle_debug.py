@@ -8,7 +8,7 @@ or inside an srun session, from the build folder:  $CONDA_PREFIX/bin/python ../e
 """
 import os, subprocess, sys
 
-CASES = ["cpu-eager", "cpu-script", "cuda-eager", "cuda-script"]
+CASES = ["cpu-eager", "cpu-script", "cuda-eager", "cuda-script", "mixed-script"]   # mixed: GPU module, CPU positions
 
 
 def run_case(case):
@@ -27,14 +27,17 @@ def run_case(case):
     q = [nb.getParticleParameters(i)[0].value_in_unit(unit.elementary_charge) for i in mm_idx]
     Z = [a.element.atomic_number for a in prm.topology.atoms() if a.index in mls]
     dev, mode = case.split("-")
+    pos_dev = dev
+    if dev == "mixed":                       # as in OpenMM's minimiser CPU fallback: module on GPU, positions on CPU
+        dev, pos_dev = "cuda", "cpu"
     if dev == "cuda" and not torch.cuda.is_available():
         print(f"{case}: skipped (no CUDA)"); return
     module = EMLEEmbedding(ml, mm_idx, Z, q, 12.0, True, torch.float32, dev)
     if mode == "script":
         module = torch.jit.script(module)
-    pos = torch.tensor(crd.positions.value_in_unit(unit.nanometer), dtype=torch.float32, device=dev,
+    pos = torch.tensor(crd.positions.value_in_unit(unit.nanometer), dtype=torch.float32, device=pos_dev,
                        requires_grad=True)
-    box = torch.tensor(crd.boxVectors.value_in_unit(unit.nanometer), dtype=torch.float32, device=dev)
+    box = torch.tensor(crd.boxVectors.value_in_unit(unit.nanometer), dtype=torch.float32, device=pos_dev)
     e = module(pos, box)
     e.backward()
     f = -pos.grad

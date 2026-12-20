@@ -45,15 +45,18 @@ class EMLEEmbedding(torch.nn.Module):
         self.hartree_to_kj = float(HARTREE_TO_KJ)
 
     def forward(self, positions: torch.Tensor, boxvectors: Optional[torch.Tensor] = None) -> torch.Tensor:
-        x = positions.to(self.q_mm.dtype) * 10.0                      # nm -> Angstrom
+        # Compute on the device EMLE was built on, whatever device OpenMM hands the positions on (e.g. the
+        # minimiser's CPU fallback context with a GPU-built module), and give the energy back on the caller's.
+        dev = self.q_mm.device
+        x = positions.to(device=dev, dtype=self.q_mm.dtype) * 10.0     # nm -> Angstrom
         xyz_qm = x.index_select(0, self.ml_idx)
         xyz_mm = x.index_select(0, self.mm_idx)
         if self.periodic and boxvectors is not None:
-            cell = boxvectors.to(self.q_mm.dtype) * 10.0
+            cell = boxvectors.to(device=dev, dtype=self.q_mm.dtype) * 10.0
             e = self.emle(self.Z, self.q_mm, xyz_qm, xyz_mm, cell, 0, None, True, True)
         else:
             e = self.emle(self.Z, self.q_mm, xyz_qm, xyz_mm, None, 0, None, False, False)
-        return e.sum().to(positions.dtype) * self.hartree_to_kj
+        return e.sum().to(device=positions.device, dtype=positions.dtype) * self.hartree_to_kj
 
 
 def add_emle_embedding(system, topology, ml_atoms, cutoff_A=12.0, double=False, device=None):
