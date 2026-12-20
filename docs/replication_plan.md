@@ -258,3 +258,18 @@ Water minus vacuum then gives the part due to water and embedding.
   Speed UNMEASURED: the FF should be fast; MACE on 10 atoms was overhead-bound at ~6 ns/day in water and may
   not be much faster in vacuum, so a MACE pull may still take hours.
 - Analysis: `SUFFIX=_aa_vac sbatch slurm_analyse.sh vacnone vacsolute`.
+
+### Run V result, force field (2026-12-21, analyse_273469, 20 x 1 ns per cup)
+| cup | bound minimum | barrier | end (2.5 A) | dissipation |
+|---|---|---|---|---|
+| R10_100 vacuum | -2.56 at 3.12 A | none (0% of bootstraps) | 8.86 | 0.02 |
+| R10_080 vacuum | -2.35 at 3.16 A | none (0%) | 9.56 | 0.02 |
+| R10_100 water (run B) | +0.73 at 3.12 A | 0.54 at 3.71 A | | 0.19 |
+| R10_080 water (run B) | +0.11 at 3.20 A | 0.36 at 4.46 A | | 0.12 |
+
+Without water the profile runs downhill all the way to contact: both barriers come entirely from the water.
+Water costs +3.3 kcal/mol at the buried contact and +2.5 at the exposed one, so the buried-vs-exposed
+difference (~0.8) is a solvent effect too; in vacuum the buried cup even binds slightly more (-0.2, extra
+cup contacts). Dissipation 0.02: converged. Vacuum well (-2.4/-2.6) is deeper than the rigid gas scan
+(-2.10 at 3.2 A) because the cup also attracts the ammonia and the molecules can orient. MACE vacuum
+(vacsolute) still to run: it separates MACE's own NH3...N interaction from its coupling to the water.
