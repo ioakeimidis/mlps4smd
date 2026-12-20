@@ -222,7 +222,8 @@ def build_system(a, nonbonded=app.PME):
     """Return (topology, system, ids) for the Hamiltonian chosen by a.ml and a.model."""
     top, mm_system = build_mm_system(a.prmtop, nonbonded=nonbonded)
     ids = classify(top.topology)
-    if getattr(a, "embed", "mechanical") == "electrostatic" and a.ml != "solute":
+    # --ml none ignores --embed: equil heats with the force field first (a.ml = "none") for every mode
+    if getattr(a, "embed", "mechanical") == "electrostatic" and a.ml == "all":
         sys.exit("--embed electrostatic is for --ml solute only")
     if ids["aa_cup"] and a.cup_lj != "prmtop":
         sys.exit("this prmtop has all-atom methanes: use --cup-lj prmtop")
