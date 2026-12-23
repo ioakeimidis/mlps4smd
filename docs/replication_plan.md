@@ -289,9 +289,11 @@ Readings (Claude, 2026-12-23):
 - Vacuum: MACE behaves like the FF inside the cup (no barrier, well -2.5/-2.0 vs FF -2.6/-2.4); the deeper
   rigid gas-phase MACE dimer well (-3.35 vs -2.10) does not survive in the cup. So run C's changes (water-holding
   well at 4.4 A, vanished contrast) come from the MACE solute's coupling to the water, not from NH3...N itself.
-- EMLE: the nitrile holds its water much more tightly in both pockets (R10_080 1.7-2.4 waters along the whole
-  pull vs FF 1.0-1.8; R10_100 still 0.5-0.6 at 3.25-3.75 A where FF has 0-0.3). Buried pocket: the ammonia must
-  push that water out and the free energy rises all the way to contact (+3.5), no bound well. Exposed pocket:
+- EMLE: in the exposed pocket the nitrile holds MORE water (1.7-2.4 along the whole pull vs 1.2-1.7 for MACE
+  mechanical). In the buried pocket the water count is the SAME as MACE mechanical (matched-pull figure fig6; my
+  first reading, "more water in both pockets", compared with the FF and was wrong for R10_100): there the
+  water is held at a higher free-energy cost, not in larger number, and the free energy rises all the way to
+  contact (+3.5), no bound well. Exposed pocket:
   the ammonia binds next to the waters without displacing them, deep well -1.2. Read as shielding, EMLE makes
   the buried-vs-exposed difference much LARGER than the FF (paper's effect amplified, not erased as in run C).
 - NOT yet trusted: R10_080 dissipation 0.58 ~ kT (bias near contact, sd 0.2-0.3 there); EMLE's default model is
@@ -300,3 +302,7 @@ Readings (Claude, 2026-12-23):
   between pockets (2.8 A: +6.7 buried vs -0.2 exposed), larger than any other model.
 - Checks proposed: 10 more EMLE pulls in R10_080 (odd snapshots); compare water structure around the nitrile N in
   eq_aa_emle vs eq_aa (counts at 7 A: R10_080 2.4 vs 1.4); an EMLE-vs-QM check of nitrile-water clusters.
+
+Matched-pull figures (2026-12-23, toy_model/plot_matched.py, 10 pulls from the even snapshots for every curve;
+data/work/ holds the copied work files, not in git): docs/figures/fig5_vacuum_ff_vs_mace.png (FF vacuum cut
+from 20 to 10 pulls: wells -2.57/-2.32, unchanged within 0.03) and fig6_mace_mechanical_vs_emle.png.
