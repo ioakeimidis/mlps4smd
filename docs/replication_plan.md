@@ -273,3 +273,30 @@ difference (~0.8) is a solvent effect too; in vacuum the buried cup even binds s
 cup contacts). Dissipation 0.02: converged. Vacuum well (-2.4/-2.6) is deeper than the rigid gas scan
 (-2.10 at 3.2 A) because the cup also attracts the ammonia and the molecules can orient. MACE vacuum
 (vacsolute) still to run: it separates MACE's own NH3...N interaction from its coupling to the water.
+
+### Run V (MACE) and run D (EMLE) results (2026-12-23, analyse_276672/276673)
+Profiles: docs/profiles/R10_*/profile_{vacsolute,aaemle}.csv. kcal/mol; waters = waters within 3.4 A of the nitrile N.
+
+| | FF water (B, 20) | MACE water (C, 10) | MACE+EMLE water (D, 10) | FF vacuum (20) | MACE vacuum (10) |
+|---|---|---|---|---|---|
+| R10_100 well | +0.67 at 3.1 (0 w) | -0.49 at 4.5 (0.9 w) | none: rises to +3.5 at 3.1 (0.1-0.6 w kept to 3.25 A) | -2.61 at 3.1 | -2.48 at 3.25 |
+| R10_100 top | 1.28 at 3.75 | 0.29 at 5.5 | (plateau 0.5 at 5.5-6, then steady rise) | none | none |
+| R10_080 well | +0.09 at 3.25 | -0.50 at 3.75 | -1.18 at 3.1 (1.8-2.0 w stay) | -2.39 at 3.1 | -1.96 at 3.25 |
+| R10_080 top | 0.45 at 4.5 | 0.36 at 5.5 | 0.95 at 4.0 (plateau 0.7 from 5.5 A) | none | none |
+| dissipation 100/080 | 0.19/0.12 | 0.27/0.06 | 0.10/0.58 | 0.02/0.02 | 0.08/0.02 |
+
+Readings (Claude, 2026-12-23):
+- Vacuum: MACE behaves like the FF inside the cup (no barrier, well -2.5/-2.0 vs FF -2.6/-2.4); the deeper
+  rigid gas-phase MACE dimer well (-3.35 vs -2.10) does not survive in the cup. So run C's changes (water-holding
+  well at 4.4 A, vanished contrast) come from the MACE solute's coupling to the water, not from NH3...N itself.
+- EMLE: the nitrile holds its water much more tightly in both pockets (R10_080 1.7-2.4 waters along the whole
+  pull vs FF 1.0-1.8; R10_100 still 0.5-0.6 at 3.25-3.75 A where FF has 0-0.3). Buried pocket: the ammonia must
+  push that water out and the free energy rises all the way to contact (+3.5), no bound well. Exposed pocket:
+  the ammonia binds next to the waters without displacing them, deep well -1.2. Read as shielding, EMLE makes
+  the buried-vs-exposed difference much LARGER than the FF (paper's effect amplified, not erased as in run C).
+- NOT yet trusted: R10_080 dissipation 0.58 ~ kT (bias near contact, sd 0.2-0.3 there); EMLE's default model is
+  not validated for this system; hbscan EMLE dimer well (-3.94) is WEAKER than the FF one (-4.75), so the tighter
+  water binding must come from many-body polarisation in solution. Also: EMLE's contact wall differs strongly
+  between pockets (2.8 A: +6.7 buried vs -0.2 exposed), larger than any other model.
+- Checks proposed: 10 more EMLE pulls in R10_080 (odd snapshots); compare water structure around the nitrile N in
+  eq_aa_emle vs eq_aa (counts at 7 A: R10_080 2.4 vs 1.4); an EMLE-vs-QM check of nitrile-water clusters.
