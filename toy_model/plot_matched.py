@@ -20,8 +20,8 @@ FIGS = {
         title="Vacuum: force field vs MACE-OFF23 on the solute (10 pulls each)", ylim=(-3.2, 6),
         runs=[("vacnone", "force field", BLUE), ("vacsolute", "MACE-OFF23", ORANGE)], water=False),
     "fig6_mace_mechanical_vs_emle": dict(
-        title="Water: MACE on the solute, mechanical vs electrostatic (EMLE) embedding (10 pulls each)",
-        ylim=(-1.8, 6), runs=[("aasolute", "MACE, mechanical", BLUE), ("aaemle", "MACE + EMLE", ORANGE)], water=True),
+        title="In water (force field): MACE solute coupled to the water by fixed charges vs by EMLE (10 pulls each)",
+        ylim=(-1.8, 6), runs=[("aasolute", "mechanical (fixed FF charges)", BLUE), ("aaemle", "electrostatic (EMLE)", ORANGE)], water=True),
 }
 
 
