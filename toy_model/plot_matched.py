@@ -20,7 +20,8 @@ FIGS = {
         title="Vacuum: force field vs MACE-OFF23 on the solute (10 pulls each)", ylim=(-3.2, 6),
         runs=[("vacnone", "force field", BLUE), ("vacsolute", "MACE-OFF23", ORANGE)], water=False),
     "fig6_mace_mechanical_vs_emle": dict(
-        title="In water (force field): MACE solute coupled to the water by fixed charges vs by EMLE (10 pulls each)",
+        title="ML/MM in water: mechanical vs electrostatic (EMLE) embedding (10 pulls each)\n"
+              "ML = acetonitrile + ammonia (MACE-OFF23); MM = TIP3P water + methane cup (GAFF)",
         ylim=(-1.8, 6), runs=[("aasolute", "mechanical (fixed FF charges)", BLUE), ("aaemle", "electrostatic (EMLE)", ORANGE)], water=True),
 }
 
@@ -91,7 +92,7 @@ def main():
             ax.set_xlabel("N...N spring centre r0 (Å)   ← pull direction")
         axes[0][0].invert_xaxis()                         # shared x: pull goes from 7 Å (left) to 2.5 Å (right)
         axes[0][1].legend(loc="upper left", frameon=False, fontsize=9)
-        fig.suptitle(spec["title"], fontsize=12)
+        fig.suptitle(spec["title"], fontsize=11)
         fig.text(0.01, 0.005, "Same starting snapshots (even 00-18) for every curve; band = ±1 SD over 500 half-set "
                  "bootstraps; contact wall clipped." + ("\nWaters: Boltzmann-weighted count within 3.4 Å of the "
                  "nitrile N, 15-point moving average." if spec["water"] else ""),
